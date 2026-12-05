@@ -43,6 +43,7 @@ add_library(fxcore STATIC
   engine/src/preset.cpp
   engine/src/wav.cpp
   engine/src/tap.cpp
+  engine/src/live.cpp
   engine/effects/gain.cpp
   engine/effects/delay.cpp
 )
@@ -60,10 +61,31 @@ add_executable(fxtapfeed engine/tools/fxtapfeed.cpp)
 target_link_libraries(fxtapfeed PRIVATE fxcore)
 target_compile_options(fxtapfeed PRIVATE ${FX_WARNINGS})
 
+# --- Live engine: JACK client + control socket (see engine/tools/fxengine.cpp) ---
+# JACK is only needed on the Pi (libjack-jackd2-dev). Without it the engine
+# still builds, with just its --null backend, so the web app's tests can run
+# against the real binary on the laptop.
+find_package(Threads REQUIRED)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(JACK QUIET IMPORTED_TARGET jack)
+endif()
+add_executable(fxengine engine/tools/fxengine.cpp)
+target_link_libraries(fxengine PRIVATE fxcore Threads::Threads)
+target_compile_options(fxengine PRIVATE ${FX_WARNINGS})
+if(JACK_FOUND)
+  message(STATUS "JACK ${JACK_VERSION} found: fxengine gets its JACK backend")
+  target_link_libraries(fxengine PRIVATE PkgConfig::JACK)
+  target_compile_definitions(fxengine PRIVATE FX_HAVE_JACK=1)
+else()
+  message(STATUS "JACK not found: fxengine is built with the --null backend only")
+  target_compile_definitions(fxengine PRIVATE FX_HAVE_JACK=0)
+endif()
+
 if(FX_BUILD_TESTS)
   enable_testing()
   add_executable(fxtests engine/tests/tests.cpp)
-  target_link_libraries(fxtests PRIVATE fxcore)
+  target_link_libraries(fxtests PRIVATE fxcore Threads::Threads)
   target_compile_definitions(fxtests PRIVATE FX_PRESETS_DIR="${CMAKE_SOURCE_DIR}/presets")
   target_compile_options(fxtests PRIVATE ${FX_WARNINGS})
   add_test(NAME fxtests COMMAND fxtests)

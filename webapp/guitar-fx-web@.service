@@ -16,7 +16,7 @@
 [Unit]
 Description=Guitar FX box web app (%i)
 After=network.target
-# Once the real engine exists, order after it:
+# Once fxengine has a unit of its own, order after it and use --engine jack below:
 # After=network.target guitar-fx-engine.service
 
 [Service]

@@ -113,14 +113,16 @@ engine/
   include/fx/denormals.h  Flush-to-zero for audio threads (aarch64 + x86)
   include/fx/wav.h        WAV I/O for offline tools
   include/fx/tap.h        Signal tap: wait-free shared-memory ring the engine publishes in/out to
+  include/fx/live.h       Real-time core of the live engine: chain, click-free preset switch, tap, timing
   effects/                Effects (gain.cpp is the template for new ones)
   src/                    Core library sources; registry.cpp lists all effects
   tools/fxrender.cpp      Offline renderer + per-block timer
+  tools/fxengine.cpp      The live engine: JACK client + control socket for the web app
   tools/fxtapfeed.cpp     Stand-in engine: plays a WAV through a preset into the tap, in real time
   tests/tests.cpp         Unit tests
 presets/                  Preset JSON files
 harness/fxharness/        Python: test signal generator, profiling harness
-webapp/fxweb/             Python web app: API, engine interface (FakeEngine for now), static UI
+webapp/fxweb/             Python web app: API, engine backends (fake, jack), static UI
 webapp/fxweb/live/        Live signal: sources (sim/tap/alsa), analysis, recording, SSE stream
 webapp/tests/             Web app tests, incl. Python-vs-C++ preset validator agreement
 webapp/guitar-fx-web@.service   systemd unit for the Pi (niced, off the audio core)
@@ -151,11 +153,13 @@ uv run fx-profile --help
 ### Web app
 
 A phone-friendly page to pick, load, edit and save presets, with a health panel (buffer,
-latency, DSP load, xruns, CPU temp). It runs against a **fake engine** until the Pisound is in:
+latency, DSP load, xruns, CPU temp). By default it runs against a **fake engine** (laptop, tests):
 loading a preset is tracked and the health numbers are simulated (CPU temp is real on the Pi).
+On the Pi, `ENGINE=jack` connects it to the live engine below.
 
 ```
-make webapp               # build fxrender, then serve on 0.0.0.0:8080 (PORT=9000 to change)
+make webapp               # build, then serve on 0.0.0.0:8080 (PORT=9000 to change)
+make webapp ENGINE=jack   # the same, talking to a running fxengine
 make webapp-test          # pytest for the API, engine and validator
 ```
 
@@ -169,11 +173,37 @@ with no CDN, so it works with the Pi as its own Wi-Fi hotspot and no internet.
 - Presets are validated in Python with the same rules as `engine/src/preset.cpp` (the tests check
   both agree on every preset and on a corpus of broken ones), then checked with
   `fxrender --check` before anything is written.
-- The UI only talks to `fxweb.engine.Engine`. A real JACK-backed engine implements the same three
-  methods (`load`, `loaded`, `health`) and registers in `ENGINES`; run with `--engine <name>`.
+- The UI only talks to `fxweb.engine.Engine`: `FakeEngine`, or `JackEngine`, the client for
+  `fxengine`. A backend implements three methods (`load`, `loaded`, `health`) and registers in
+  `ENGINES`; run with `--engine <name>`.
 - API: `GET /api/presets`, `GET|PUT|DELETE /api/presets/{id}`, `POST /api/presets` (save-as),
   `POST /api/engine/load`, `GET /api/engine`, `GET /api/health`, `GET /api/catalog`.
   Interactive docs at `/api/docs`.
+
+#### Live engine
+
+`fxengine` is the audio process: a JACK client that runs the loaded preset between
+`system:capture_1` (guitar) and `system:playback_1/2` (amp), and writes the dry and processed
+signal to the tap for the Live page. It is separate from the web server, which never runs audio.
+
+```
+jackd -R -P 70 -d alsa -d hw:pisound -r 48000 -p 128 -n 2 &   # the audio server
+./build/fxengine --preset presets/clean.json &                 # the engine
+make webapp ENGINE=jack                                        # the web app
+```
+
+- **Switching presets** never blocks the audio thread: the new chain is built off it, the old
+  one fades out over 5 ms, the new one fades in. If a preset's `buffer_size` differs from JACK's,
+  the engine asks JACK to change it (`--fixed-buffer` turns that off).
+- **Health** comes from the engine: JACK's xrun count, the slowest block since the last poll as a
+  share of its deadline (DSP load), and the latency JACK reports for the path plus ~1 ms of
+  converters. That latency is still an estimate until it is measured with a loopback cable.
+- **Control** is one JSON line each way on a Unix socket (`/dev/shm/fxbox-engine.sock`):
+  `{"cmd": "status"}` and `{"cmd": "load", "preset": {...}}`. If the engine restarts, the web app
+  loads its preset into it again on the next health poll.
+- It needs `libjack-jackd2-dev` to build with JACK. Without it (the Mac), it builds with only
+  `--null`, a backend that processes a test tone on a timer, which is what the tests use.
+- Nothing starts on boot yet; all three are started by hand.
 
 #### Live page and recording
 
@@ -199,7 +229,7 @@ Analysis and recording run in the web server, never in the audio callback. Sourc
 
 | source | what it reads |
 |--------|---------------|
-| `tap` | the engine's signal tap (`fx/tap.h`, `/dev/shm/fxbox-tap`): Pisound in and out. Until the JACK engine exists, `./build/fxtapfeed --preset presets/slapback.json --in test_audio/strum.wav --loop` stands in for it |
+| `tap` | the engine's signal tap (`fx/tap.h`, `/dev/shm/fxbox-tap`): Pisound in and out, written by `fxengine`. Without it, `./build/fxtapfeed --preset presets/slapback.json --in test_audio/strum.wav --loop` stands in |
 | `alsa:DEVICE[:CH]` | a capture device through `arecord` (alsa-utils), e.g. the USB interface for pickup + mic. Not the Pisound once JACK owns it |
 | `sim` | a synthetic 32 s guitar loop with known notes, chords at 96 BPM, a clipped strum and 60 Hz hum; "out" is rendered through the loaded preset by `fxrender` |
 

@@ -10,11 +10,13 @@
 #include <iterator>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "fx/denormals.h"
+#include "fx/live.h"
 #include "fx/preset.h"
 #include "fx/registry.h"
 #include "fx/tap.h"
@@ -411,6 +413,116 @@ TEST(tap_layout_and_wraparound) {
     CHECK(data[(p % 1024) * 2 + 1] == -static_cast<float>(p));
   }
   tap.close();
+  fs::remove(path);
+}
+
+// --- Live engine core --------------------------------------------------------
+
+// Stands in for the audio server: calls process() block after block on its own
+// thread, feeding a constant 1.0 so the output shows the chain's gain directly.
+namespace {
+struct LiveRig {
+  explicit LiveRig(int block) : block_(block) { proc.prepare(kSr, 256); }
+  ~LiveRig() { stop(); }
+  void start() {
+    running_ = true;
+    thread_ = std::thread([this] {
+      std::vector<float> in(block_, 1.0f), l(block_), r(block_);
+      while (running_) {
+        proc.process(in.data(), l.data(), r.data(), static_cast<int>(block_));
+        for (size_t i = 0; i < block_; ++i) {
+          if (l[i] != r[i]) mismatched = true;
+          maxStep = std::max(maxStep, std::fabs(l[i] - last_));
+          last_ = l[i];
+        }
+        level.store(l[block_ - 1]);
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+      }
+    });
+  }
+  void stop() {
+    running_ = false;
+    if (thread_.joinable()) thread_.join();
+  }
+  // Wait for the output to settle at `want` (the fades take a few blocks).
+  bool settlesAt(float want) {
+    for (int i = 0; i < 2000; ++i) {
+      if (std::fabs(level.load() - want) < 1e-4f) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+  }
+  fx::LiveProcessor proc;
+  std::atomic<float> level{0.0f};
+  float maxStep = 0.0f;      // read after stop()
+  bool mismatched = false;   // read after stop()
+
+ private:
+  size_t block_;
+  float last_ = 1.0f;
+  std::atomic<bool> running_{false};
+  std::thread thread_;
+};
+}  // namespace
+
+TEST(live_empty_chain_passes_straight_through) {
+  fx::LiveProcessor proc;
+  proc.prepare(kSr, 64);
+  const Planar x = noise(1, 1000, 7);
+  std::vector<float> l(1000), r(1000);
+  // 1000 frames in one call: longer than the prepared block, so it is split.
+  proc.process(x[0].data(), l.data(), r.data(), 1000);
+  CHECK(l == x[0] && r == x[0]);
+  CHECK(proc.stats().blocks == 1);
+}
+
+TEST(live_chain_swap_fades_and_never_jumps) {
+  LiveRig rig(64);
+  rig.start();
+  CHECK(rig.settlesAt(1.0f));
+  CHECK(rig.proc.setChain(chainOf("gain", {{"gain_db", -6.0f}})));
+  const float half = std::pow(10.0f, -6.0f / 20.0f);
+  CHECK(rig.settlesAt(half));
+  CHECK(rig.proc.setChain(fx::Chain()));
+  CHECK(rig.settlesAt(1.0f));
+  rig.stop();
+  CHECK(!rig.mismatched);
+  // A hard switch would step by 0.5; the fade moves 1/240 of full scale per frame.
+  CHECK(rig.maxStep < 0.01f);
+}
+
+TEST(live_set_chain_gives_up_when_audio_is_not_running) {
+  fx::LiveProcessor proc;
+  proc.prepare(kSr, 64);
+  CHECK(!proc.setChain(chainOf("gain", {{"gain_db", -6.0f}}), std::chrono::milliseconds(20)));
+  // The old (empty) chain is still in place and still works.
+  std::vector<float> in(64, 0.25f), l(64), r(64);
+  proc.process(in.data(), l.data(), r.data(), 64);
+  CHECK(l[63] == 0.25f && r[0] == 0.25f);
+}
+
+TEST(live_writes_dry_and_processed_to_the_tap) {
+  const fs::path path = fs::temp_directory_path() / "fxtests-live-tap";
+  {
+    LiveRig rig(64);
+    rig.proc.openTap(path.string());
+    rig.start();
+    CHECK(rig.proc.setChain(chainOf("gain", {{"gain_db", -6.0f}})));
+    CHECK(rig.settlesAt(std::pow(10.0f, -6.0f / 20.0f)));
+    rig.stop();
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    uint64_t pos;
+    std::memcpy(&pos, bytes.data() + 32, 8);
+    CHECK(pos > 0);
+    CHECK(std::string(bytes.data() + 64) == "in" && std::string(bytes.data() + 80) == "out");
+    const float* data = reinterpret_cast<const float*>(bytes.data() + fx::kTapHeaderBytes);
+    uint32_t cap;
+    std::memcpy(&cap, bytes.data() + 20, 4);
+    const uint64_t lastFrame = (pos - 1) % cap;
+    CHECK(data[lastFrame * 2] == 1.0f);  // dry
+    CHECK_NEAR(data[lastFrame * 2 + 1], std::pow(10.0f, -6.0f / 20.0f), 1e-4);  // processed
+  }
   fs::remove(path);
 }
 

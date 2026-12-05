@@ -108,7 +108,8 @@ function renderHealth(h) {
 
   const notes = [];
   if (h.engine === "fake") notes.push("Fake engine: DSP and xruns are simulated.");
-  if (!h.latency_measured && h.latency_ms != null) notes.push("Latency is estimated from the buffer size.");
+  if (h.engine !== "fake" && !h.running) notes.push("The audio engine isn't running, so presets can't be loaded.");
+  if (!h.latency_measured && h.latency_ms != null) notes.push("Latency is an estimate, not a measurement.");
   if (h.cpu_temp_simulated) notes.push("No temperature sensor here, so CPU temp is simulated.");
   $("#health-note").textContent = notes.join(" ");
 }

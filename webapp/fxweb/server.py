@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .catalog import REPO_ROOT, CatalogError, cpp_check_text, find_fxrender, load_catalog
-from .engine import Engine, LoadedPreset, make_engine
+from .engine import Engine, EngineError, LoadedPreset, default_engine_socket, make_engine
 from .live.api import add_live_routes
 from .live.hub import LiveHub
 from .live.recordings import RecordingStore
@@ -85,8 +85,8 @@ def create_app(
     if initial_preset and store.exists(initial_preset):
         try:
             load(store.get(initial_preset), initial_preset)
-        except PresetError:
-            pass
+        except (PresetError, EngineError):
+            pass  # e.g. the audio engine isn't up yet; the UI shows that
 
     @app.middleware("http")
     async def no_stale_ui(request: Request, call_next):
@@ -98,6 +98,10 @@ def create_app(
     @app.exception_handler(PresetError)
     async def preset_error(_: Request, e: PresetError):
         return JSONResponse(status_code=422, content={"detail": str(e)})
+
+    @app.exception_handler(EngineError)
+    async def engine_error(_: Request, e: EngineError):
+        return JSONResponse(status_code=503, content={"detail": str(e)})
 
     async def body_json(request: Request) -> Any:
         # Parse ourselves: strict (no NaN) and no type coercion, like the C++ side.
@@ -209,6 +213,7 @@ def build_default_app(
     presets_dir: Path = DEFAULT_PRESETS, fxrender: str | None = None, engine: str = "fake",
     live_source: str | None = "auto", recordings_dir: Path = DEFAULT_RECORDINGS,
     tap_path: Path | None = None, retro_seconds: float = 90.0, mains_hz: float = 60.0,
+    engine_socket: Path | None = None,
 ) -> FastAPI:
     exe = find_fxrender(fxrender)
     store = PresetStore(
@@ -220,7 +225,8 @@ def build_default_app(
         hub = LiveHub(RecordingStore(recordings_dir), fxrender=exe, tap_path=tap,
                       retro_seconds=retro_seconds, mains_hz=mains_hz)
         hub.start(pick_live_source(live_source, tap))
-    return create_app(store, make_engine(engine), live=hub)
+    options = {"socket_path": engine_socket} if engine == "jack" else {}
+    return create_app(store, make_engine(engine, **options), live=hub)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -229,7 +235,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8080, help="port (default 8080)")
     ap.add_argument("--presets", type=Path, default=DEFAULT_PRESETS, help="preset directory")
     ap.add_argument("--fxrender", help="path to fxrender (default build/fxrender, or $FX_FXRENDER)")
-    ap.add_argument("--engine", default="fake", help="engine backend (default: fake)")
+    ap.add_argument("--engine", default="fake",
+                    help="engine backend: fake (default), or jack for a running fxengine")
+    ap.add_argument("--engine-socket", type=Path,
+                    help=f"fxengine's control socket (default {default_engine_socket()})")
     ap.add_argument("--live-source", default="auto",
                     help="live signal: auto (engine tap if running, else sim), sim, tap[:PATH], "
                          "alsa:DEVICE[:CHANNELS], or none to turn the Live page off")
@@ -246,7 +255,7 @@ def main(argv: list[str] | None = None) -> None:
             args.presets, args.fxrender, args.engine,
             live_source=None if args.live_source == "none" else args.live_source,
             recordings_dir=args.recordings, tap_path=args.tap, retro_seconds=args.retro_seconds,
-            mains_hz=args.mains_hz)
+            mains_hz=args.mains_hz, engine_socket=args.engine_socket)
     except (CatalogError, ValueError) as e:
         raise SystemExit(f"fx-web: {e}") from None
 
