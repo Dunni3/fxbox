@@ -8,6 +8,7 @@ const std::vector<Registration>& registry() {
   static const std::vector<Registration> all = {
       gainRegistration(),
       delayRegistration(),
+      biquadRegistration(),
   };
   return all;
 }
