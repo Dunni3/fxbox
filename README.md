@@ -122,6 +122,7 @@ engine/
   tests/tests.cpp         Unit tests
 presets/                  Preset JSON files
 harness/fxharness/        Python: test signal generator, profiling harness
+harness/fxharness/latency.py   Round-trip latency sweep (jack_iodelay + loopback cable), M2
 webapp/fxweb/             Python web app: API, engine backends (fake, jack), static UI
 webapp/fxweb/live/        Live signal: sources (sim/tap/alsa), analysis, recording, SSE stream
 webapp/tests/             Web app tests, incl. Python-vs-C++ preset validator agreement
@@ -249,6 +250,46 @@ Analysis and recording run in the web server, never in the audio callback. Sourc
 about 1.4 ms per frame on the Mac (≈4% of one core at 30 frames/s), only while a page is watching.
 API: `/api/live`, `/api/live/sources`, `/api/live/source`, `/api/live/stream` (Server-Sent Events),
 `/api/live/record/{start,stop,mark,retro}`, `/api/recordings[/{id}[/audio?ch=N]]`.
+
+#### Latency page and measurement
+
+**Latency** measures the real round trip (signal into the Pisound → signal out of it) instead of
+estimating it. `jack_iodelay` plays a test tone out of the Pisound, a ¼″ cable carries it from the
+**OUT** socket back into the **IN** socket, and the tool times its return. That loop is the same
+path a note takes from the guitar to the amp.
+
+The sweep is `harness/fxharness/latency.py`; the page starts it and shows what it writes, and
+`bash harness/measure_latency.sh run --yes` does the same from a shell. For each jackd
+configuration in the plan (buffer 32–256, 2 or 3 periods, async or `-S`, direct or through
+`fxengine`, and a buffer size changed by the engine while jackd runs) it restarts jackd, measures
+for a few seconds and appends one JSON record: measured frames and ms, the project model
+(2 × buffer + 1 ms), the port latencies JACK reports, and the xruns jackd logged meanwhile.
+
+- **It stops the audio.** The run takes the audio lock (`/tmp/fxbox-audio.lock`), stops the
+  engine and jackd (systemd units or hand-started processes), and puts them back as they were at
+  the end, also after an error, Cancel, Ctrl-C or SIGTERM. The web app loses the engine
+  meanwhile; the page says so and keeps following the run.
+- **The cable goes in only when the page asks.** With the engine running, OUT → cable → IN →
+  engine → OUT is a feedback loop. So the run stops the engine first, then waits for the tone to
+  come back (cable in), and at the end waits for it to stop coming back (cable out) before it
+  starts anything. If it can't tell, it leaves the audio stopped and the page shows **The cable
+  is out: start the audio** (`measure_latency.sh finish`).
+- **Before a run:** amp off or unplugged from OUT, guitar unplugged from IN. If no tone comes
+  back, turn up the Pisound **volume** knob, not the gain knob.
+- **Results** are kept per run in `profiles/latency/runs/<id>/` (`run.json`, `results.jsonl`,
+  jackd logs); `profiles/latency/state.json` is the live progress the page relays over
+  `/api/latency/stream` (Server-Sent Events). The page draws each result as it lands: measured
+  (bar) against the model and JACK's own figure (marks), a table, xruns, and past runs.
+- **The health tile uses the measurement** when one exists for the configuration running now
+  (buffer from the engine, periods and sync mode from jackd's command line); it then says
+  "measured" instead of "estimate", and preset cards show the measured figure for their buffer.
+- **Rehearsing without a cable:** `measure_latency.sh run --sandbox` runs the same code on a
+  second, dummy JACK server with a software loop (the real audio is untouched), and
+  `--simulate` needs no JACK at all (made-up numbers; what the web app uses with the fake
+  engine). `fx-web --latency-mode real|sandbox|sim|off` picks what the page starts.
+
+API: `/api/latency`, `/api/latency/stream`, `/api/latency/run`, `/api/latency/{cancel,skip,finish,restore}`,
+`/api/latency/runs/{id}`.
 
 On the Pi, once while it has internet: `make build && uv sync --extra webapp`. Then run it as a
 service at low priority (`Nice=10`, idle I/O; uncomment `CPUAffinity=` to keep it off the audio

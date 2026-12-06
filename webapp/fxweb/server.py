@@ -11,6 +11,7 @@
                                      (the second form auditions unsaved edits)
     GET    /api/health               buffer, latency, DSP load, xruns, CPU temp
     /api/live/..., /api/recordings/...   live analysis + recording (fxweb/live/api.py)
+    /api/latency/...                 round-trip latency measurement (fxweb/latency.py)
 
 Control latency doesn't matter here, so it's plain request/response; the UI
 polls /api/health every couple of seconds while it's visible. The one stream
@@ -31,6 +32,9 @@ from fastapi.staticfiles import StaticFiles
 
 from .catalog import REPO_ROOT, CatalogError, cpp_check_text, find_fxrender, load_catalog
 from .engine import Engine, EngineError, LoadedPreset, default_engine_socket, make_engine
+from .latency import DEFAULT_DIR as DEFAULT_LATENCY_DIR
+from .latency import MODES as LATENCY_MODES
+from .latency import LatencyRunner, LatencyStore, add_latency_routes
 from .live.api import add_live_routes
 from .live.hub import LiveHub
 from .live.recordings import RecordingStore
@@ -59,7 +63,7 @@ def _loaded_dict(lp: LoadedPreset | None) -> dict | None:
 
 def create_app(
     store: PresetStore, engine: Engine, initial_preset: str | None = INITIAL_PRESET,
-    live: LiveHub | None = None,
+    live: LiveHub | None = None, latency: LatencyRunner | None = None,
 ) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -72,6 +76,7 @@ def create_app(
     app.state.store = store
     app.state.engine = engine
     app.state.live = live
+    app.state.latency = latency
 
     def load(preset: dict, preset_id: str | None, modified: bool = False) -> LoadedPreset:
         lp = engine.load(preset, preset_id, modified=modified)
@@ -178,12 +183,19 @@ def create_app(
             raise PresetError("give 'preset_id' or 'preset'")
         return {"engine": engine.name, "loaded": _loaded_dict(lp)}
 
+    def health_dict() -> dict:
+        h = engine.health().to_dict()
+        # A loopback measurement of the configuration running now beats any estimate.
+        return latency.apply_measured(h) if latency is not None else h
+
     @app.get("/api/health")
     async def health():
-        return engine.health().to_dict()
+        return health_dict()
 
     if live is not None:
         add_live_routes(app, live, body_json)
+    if latency is not None:
+        add_latency_routes(app, latency, health_dict, body_json)
 
     explainers = REPO_ROOT / "explainers"
     if explainers.is_dir():  # the concept pages, readable on the phone with no internet
@@ -213,7 +225,8 @@ def build_default_app(
     presets_dir: Path = DEFAULT_PRESETS, fxrender: str | None = None, engine: str = "fake",
     live_source: str | None = "auto", recordings_dir: Path = DEFAULT_RECORDINGS,
     tap_path: Path | None = None, retro_seconds: float = 90.0, mains_hz: float = 60.0,
-    engine_socket: Path | None = None,
+    engine_socket: Path | None = None, latency_mode: str = "auto",
+    latency_dir: Path = DEFAULT_LATENCY_DIR,
 ) -> FastAPI:
     exe = find_fxrender(fxrender)
     store = PresetStore(
@@ -226,7 +239,19 @@ def build_default_app(
                       retro_seconds=retro_seconds, mains_hz=mains_hz)
         hub.start(pick_live_source(live_source, tap))
     options = {"socket_path": engine_socket} if engine == "jack" else {}
-    return create_app(store, make_engine(engine, **options), live=hub)
+    runner = None
+    if latency_mode != "off":
+        # auto: the real sweep next to the real engine, made-up numbers next to the fake one.
+        mode = ("real" if engine == "jack" else "sim") if latency_mode == "auto" else latency_mode
+        runner = LatencyRunner(LatencyStore(latency_dir), mode, controls=_control_positions(hub))
+    return create_app(store, make_engine(engine, **options), live=hub, latency=runner)
+
+
+def _control_positions(hub: LiveHub | None):
+    """The knob positions written down on the Live page, saved with each latency run."""
+    if hub is None:
+        return None
+    return lambda: {c["id"]: c["position"] for c in hub.gain_notes.get()["controls"] if c.get("position")}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -248,6 +273,12 @@ def main(argv: list[str] | None = None) -> None:
                     help="how much of the live signal to keep in memory for 'save last N s' (default 90)")
     ap.add_argument("--mains-hz", type=float, default=60.0, choices=[50.0, 60.0],
                     help="mains frequency for the hum meter (default 60)")
+    ap.add_argument("--latency-mode", default="auto", choices=["auto", *LATENCY_MODES, "off"],
+                    help="Latency page: real (stops the audio and measures through a loopback cable), "
+                         "sandbox (a dummy JACK server), sim (made-up numbers), off. "
+                         "Default auto: real with --engine jack, else sim")
+    ap.add_argument("--latency-dir", type=Path, default=DEFAULT_LATENCY_DIR,
+                    help="where latency runs are kept")
     args = ap.parse_args(argv)
 
     try:
@@ -255,7 +286,8 @@ def main(argv: list[str] | None = None) -> None:
             args.presets, args.fxrender, args.engine,
             live_source=None if args.live_source == "none" else args.live_source,
             recordings_dir=args.recordings, tap_path=args.tap, retro_seconds=args.retro_seconds,
-            mains_hz=args.mains_hz, engine_socket=args.engine_socket)
+            mains_hz=args.mains_hz, engine_socket=args.engine_socket,
+            latency_mode=args.latency_mode, latency_dir=args.latency_dir)
     except (CatalogError, ValueError) as e:
         raise SystemExit(f"fx-web: {e}") from None
 
