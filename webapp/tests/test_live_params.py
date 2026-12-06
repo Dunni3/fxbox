@@ -188,6 +188,87 @@ def test_the_ceiling_can_be_lowered_and_a_load_puts_it_back(jack, fxengine):
     assert abs(rms_db(fxengine.listen()[1]) - (TONE_DB - 6)) < 0.1
 
 
+# ---------------------------------------------------------------- trip and recovery
+#
+# No loadable effect misbehaves on purpose, so the bad sample comes from the --null
+# backend's input ("null_poison": one NaN). In a delay with feedback that NaN circulates
+# for ever: exactly the state a rebuild of the chain has to clear.
+
+ECHO = {"format": 1, "name": "Echo", "buffer_size": 128,
+        "chain": [{"effect": "delay", "params": {"time_ms": 20, "feedback": 50, "mix": 50}}]}
+
+
+def guard(jack) -> dict:
+    return status(jack)["guard"]
+
+
+def wait_for(predicate, seconds: float = 3.0) -> bool:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def poison(jack) -> None:
+    assert jack._request({"cmd": "null_poison"})["ok"]
+
+
+def test_a_trip_mutes_then_the_engine_rebuilds_the_chain(jack, fxengine):
+    jack.load(ECHO, None)
+    level = rms_db(fxengine.listen(settle=0.3)[1])
+    assert level > TONE_DB - 12 and guard(jack)["trips"] == 0
+
+    poison(jack)
+    assert wait_for(lambda: guard(jack)["trips"] == 1)
+    # Muted within a block; the rebuild comes after a hold of 300 ms.
+    x = fxengine.listen(0.1, settle=0.05)
+    assert np.all(x[1] == 0.0)
+    assert wait_for(lambda: guard(jack)["recoveries"] == 1)
+    g = guard(jack)
+    assert not g["muted"] and not g["latched"] and g["trips"] == 1
+
+    x = fxengine.listen(settle=0.3)
+    assert np.all(np.isfinite(x[1])) and abs(rms_db(x[1]) - level) < 0.5  # the echo is back, clean
+    h = jack.health()
+    assert h.guard_trips == 1 and not h.output_muted
+    assert status(jack)["loads"] == 1  # a rebuild is not a preset load
+
+
+def test_a_second_trip_right_after_a_rebuild_stays_muted_until_a_setting_changes(jack, fxengine):
+    jack.load(ECHO, None)
+    time.sleep(0.2)
+    poison(jack)
+    assert wait_for(lambda: guard(jack)["recoveries"] == 1)
+    poison(jack)  # within two seconds of the rebuild
+    assert wait_for(lambda: guard(jack)["trips"] == 2)
+    time.sleep(1.0)
+    g = guard(jack)
+    assert g["muted"] and g["latched"] and g["recoveries"] == 1
+    h = jack.health()
+    assert h.output_muted and h.guard_latched and h.guard_trips == 2
+    assert np.all(fxengine.listen(0.1, settle=0)[1] == 0.0)
+
+    # A changed setting is the cue to try again.
+    jack.set_params(0, {"mix": 0})
+    assert wait_for(lambda: not guard(jack)["muted"])
+    assert guard(jack)["recoveries"] == 2
+    x = fxengine.listen(settle=0.3)
+    assert abs(rms_db(x[1]) - TONE_DB) < 0.1  # mix 0: the dry tone, with the new value in the rebuilt chain
+
+
+def test_a_load_clears_a_trip_at_once(jack, fxengine):
+    jack.load(ECHO, None)
+    time.sleep(0.2)
+    poison(jack)
+    assert wait_for(lambda: guard(jack)["trips"] == 1)
+    jack.load(QUIET, "quiet")
+    g = guard(jack)
+    assert not g["muted"] and g["recoveries"] == 0
+    assert abs(rms_db(fxengine.listen()[1]) - (TONE_DB - 6)) < 0.1
+
+
 # ---------------------------------------------------------------- validation and the fake engine
 
 def test_validate_param_update(catalog):

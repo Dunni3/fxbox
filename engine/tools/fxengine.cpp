@@ -18,6 +18,7 @@
 //   {"cmd": "set", "slot": 0, "params": {"gain_db": -6}}
 //                                        -> {"ok": true, "slot": 0, "params": {"gain_db": -6.0}}
 //   {"cmd": "guard", "ceiling_db": -12}  -> {"ok": true, "guard": {...}}
+//   {"cmd": "null_poison"}               -> {"ok": true}   (--null only, for tests)
 //   anything wrong                       -> {"ok": false, "error": "...", "kind": "..."}
 //
 // "set" changes parameters of the running chain with no reload and no fade:
@@ -36,7 +37,9 @@
 // 50 ms, builds the chain again from the current settings (clean state) and
 // switches it in after a short hold. If that trips again within two seconds
 // the settings themselves are the cause: the output then stays muted until a
-// "set" or "load" changes them.
+// "set" or "load" changes them. "null_poison" exists to test this: it makes the
+// --null backend's next input block start with a NaN. The JACK backend refuses
+// it, so nothing can inject bad samples into the real signal path.
 //
 // Threads: JACK's real-time thread runs LiveProcessor::process() and nothing
 // else. Everything in this file other than the process callback (sockets,
@@ -59,6 +62,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -144,6 +148,8 @@ class Backend {
   virtual std::string setBufferSize(int frames) = 0;  // "" on success, else why not
   virtual std::uint64_t xruns() const = 0;
   virtual void addStatus(json& j) const = 0;
+  // Tests only: make the next input block non-finite. False if this backend can't.
+  virtual bool poisonInput() { return false; }
 };
 
 #if FX_HAVE_JACK
@@ -304,6 +310,10 @@ class NullBackend final : public Backend {
   }
   std::uint64_t xruns() const override { return 0; }
   void addStatus(json& j) const override { j["realtime"] = false; }
+  bool poisonInput() override {
+    poison_.store(true);
+    return true;
+  }
 
  private:
   void run() {
@@ -319,6 +329,7 @@ class NullBackend final : public Backend {
         phase += step;
         if (phase > 2.0 * M_PI) phase -= 2.0 * M_PI;
       }
+      if (poison_.exchange(false)) in[0] = std::numeric_limits<float>::quiet_NaN();
       proc_.process(in.data(), l.data(), r.data(), n);
       deadline += std::chrono::duration_cast<Clock::duration>(
           std::chrono::duration<double>(static_cast<double>(n) / rate_));
@@ -331,6 +342,7 @@ class NullBackend final : public Backend {
   const int rate_;
   std::atomic<int> block_;
   std::atomic<bool> running_{false};
+  std::atomic<bool> poison_{false};
   std::thread thread_;
 };
 
@@ -582,6 +594,10 @@ class Engine {
       }
       if (cmd == "set") return setParams(req).dump();
       if (cmd == "guard") return setGuard(req).dump();
+      if (cmd == "null_poison") {
+        if (!backend_.poisonInput()) throw std::runtime_error("'null_poison' needs the --null backend");
+        return json{{"ok", true}}.dump();
+      }
       throw std::runtime_error("unknown cmd '" + cmd + "'");
     } catch (const StaleSession&) {
       return json{{"ok", false},
