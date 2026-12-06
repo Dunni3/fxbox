@@ -30,22 +30,24 @@ using namespace ft;
 // --- Allocation counter ----------------------------------------------------------
 // Replaces the global allocator for this test program. While g_watchAllocs is
 // set, every new and delete is counted; the tests set it around process().
+// They are kept out of line: when GCC inlines a replaced operator new it sees
+// malloc() feeding operator delete and warns about a mismatch that is not one.
 
 namespace {
 std::atomic<bool> g_watchAllocs{false};
 std::atomic<long> g_allocEvents{0};
 }  // namespace
 
-void* operator new(std::size_t size) {
+[[gnu::noinline]] void* operator new(std::size_t size) {
   if (g_watchAllocs.load(std::memory_order_relaxed)) g_allocEvents.fetch_add(1);
   if (void* p = std::malloc(size ? size : 1)) return p;
   throw std::bad_alloc();
 }
-void operator delete(void* p) noexcept {
+[[gnu::noinline]] void operator delete(void* p) noexcept {
   if (p && g_watchAllocs.load(std::memory_order_relaxed)) g_allocEvents.fetch_add(1);
   std::free(p);
 }
-void operator delete(void* p, std::size_t) noexcept {
+[[gnu::noinline]] void operator delete(void* p, std::size_t) noexcept {
   if (p && g_watchAllocs.load(std::memory_order_relaxed)) g_allocEvents.fetch_add(1);
   std::free(p);
 }
