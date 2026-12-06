@@ -1313,7 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--playback", type=int, default=1, help="output channel the cable is on (default 1)")
     ap.add_argument("--capture", type=int, default=1, help="input channel the cable is on (default 1)")
     ap.add_argument("--device", default="hw:pisound")
-    ap.add_argument("--run-id", help="name of the run directory (default: the time now)")
+    ap.add_argument("--run-id", help="run: name of the run directory (default: the time now); show: which run (default: the newest)")
     ap.add_argument("--note", default="", help="free text saved with the run, e.g. the knob positions")
     ap.add_argument("--controls", default="", help="JSON object of control positions saved with the run")
     ap.add_argument("--cable-timeout", type=float, default=300.0)
@@ -1329,9 +1329,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"    {c.id:32s} {c.label}")
         return 0
     if args.command == "show":
-        run = latest_run(args.out)
-        if run is None:
-            print(f"no runs in {args.out}")
+        run = args.out / "runs" / args.run_id if args.run_id else latest_run(args.out)
+        if run is None or not (run / "run.json").exists():
+            print(f"no run {args.run_id} in {args.out}" if args.run_id else f"no runs in {args.out}")
             return 1
         header = read_json(run / "run.json") or {}
         print(f"run {header.get('id')} ({header.get('mode')}, {header.get('status')}), "

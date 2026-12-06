@@ -292,6 +292,14 @@ def test_cli_simulated_run_and_show(tmp_path, capsys):
     assert sweep.main(["show", "--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "128 · 2 periods · async" in out and "measured ms" in out
+    sweep.main(["run", "--simulate", "--sim-speed", "50", "--only", "async-n2-p64-direct",
+                "--out", str(tmp_path), "--run-id", "later"])
+    capsys.readouterr()
+    assert sweep.main(["show", "--out", str(tmp_path), "--run-id", "cli"]) == 0
+    assert "run cli " in capsys.readouterr().out
+    assert sweep.main(["show", "--out", str(tmp_path)]) == 0
+    assert "run later " in capsys.readouterr().out
+    assert sweep.main(["show", "--out", str(tmp_path), "--run-id", "nope"]) == 1
 
 
 # ----------------------------------------------------------------- the web app

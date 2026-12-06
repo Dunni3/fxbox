@@ -283,10 +283,15 @@ for a few seconds and appends one JSON record: measured frames and ms, the proje
 - **The health tile uses the measurement** when one exists for the configuration running now
   (buffer from the engine, periods and sync mode from jackd's command line); it then says
   "measured" instead of "estimate", and preset cards show the measured figure for their buffer.
-- **Rehearsing without a cable:** `measure_latency.sh run --sandbox` runs the same code on a
-  second, dummy JACK server with a software loop (the real audio is untouched), and
-  `--simulate` needs no JACK at all (made-up numbers; what the web app uses with the fake
-  engine). `fx-web --latency-mode real|sandbox|sim|off` picks what the page starts.
+- **Rehearsing without a cable:** `measure_latency.sh run --yes --loop software` is a dry run on
+  the real jackd and sound card with the tone looped inside JACK: the audio stops as in a real
+  run, nothing plays, and only the xruns and JACK's own figures mean anything (the measured
+  number does not, and never reaches the health tile). `run --sandbox` runs the same code on a
+  second, dummy JACK server (the real audio is untouched), and `--simulate` needs no JACK at all
+  (made-up numbers; what the web app uses with the fake engine).
+  `fx-web --latency-mode real|sandbox|sim|off` picks what the page starts.
+- **Looking at results from a shell:** `measure_latency.sh show` prints the newest run as a
+  table, `show --run-id <id>` an older one.
 
 API: `/api/latency`, `/api/latency/stream`, `/api/latency/run`, `/api/latency/{cancel,skip,finish,restore}`,
 `/api/latency/runs/{id}`.
