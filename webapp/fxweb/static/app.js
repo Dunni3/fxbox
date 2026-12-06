@@ -20,6 +20,7 @@ const state = {
   draft: null,     // {id|null, preset}
   dirty: false,
   lastXruns: null,
+  measuredMs: {},  // buffer size -> measured round trip, for the way jackd runs now (Latency page)
 };
 
 // ---------- API ----------
@@ -39,6 +40,11 @@ async function api(method, path, body) {
 // ---------- helpers ----------
 
 const latencyMs = (buf) => (2 * buf) / SAMPLE_RATE * 1000 + 1;
+// "8.6 ms measured" where the Latency page has measured this buffer size, else the model's "≈6.3 ms".
+function latencyText(buf) {
+  const m = state.measuredMs[buf];
+  return m != null ? `${m.toFixed(1)} ms measured` : `≈${latencyMs(buf).toFixed(1)} ms`;
+}
 
 function stepFor(spec) {
   const span = spec.max - spec.min;
@@ -109,9 +115,18 @@ function renderHealth(h) {
   const notes = [];
   if (h.engine === "fake") notes.push("Fake engine: DSP and xruns are simulated.");
   if (h.engine !== "fake" && !h.running) notes.push("The audio engine isn't running, so presets can't be loaded.");
-  if (!h.latency_measured && h.latency_ms != null) notes.push("Latency is an estimate, not a measurement.");
+  if (h.latency_ms != null) {
+    notes.push(h.latency_measured
+      ? "Latency is measured with a loopback cable, not estimated."
+      : "Latency is an estimate, not a measurement.");
+  }
   if (h.cpu_temp_simulated) notes.push("No temperature sensor here, so CPU temp is simulated.");
-  $("#health-note").textContent = notes.join(" ");
+  const note = $("#health-note");
+  note.textContent = notes.join(" ");
+  if (h.latency_ms != null) {
+    note.append(" ", el("a", { href: "#/latency", textContent: h.latency_measured ? "Measurements ›" : "Measure it ›" }));
+  }
+  $('.tile[data-k="latency"]').title = h.latency_measured ? "Measured round trip" : "Estimated round trip";
 }
 
 // One line under the health tiles: the input-gain controls as written down on the Live
@@ -175,7 +190,7 @@ function renderList() {
     if (p.valid) {
       $(".p-desc", li).textContent = p.description || "";
       $(".p-meta", li).textContent =
-        `${p.effects.map(effectName).join(" → ") || "empty chain"} · buffer ${p.buffer_size} (≈${latencyMs(p.buffer_size).toFixed(1)} ms)`;
+        `${p.effects.map(effectName).join(" → ") || "empty chain"} · buffer ${p.buffer_size} (${latencyText(p.buffer_size)})`;
       const btn = $(".preset-main", li);
       btn.setAttribute("aria-label", `Load ${p.name}`);
       btn.addEventListener("click", () => busy(btn, () => loadPreset(p.id)));
@@ -190,9 +205,10 @@ function renderList() {
 }
 
 async function refreshList() {
-  const data = await api("GET", "/api/presets");
+  const [data, lat] = await Promise.all([api("GET", "/api/presets"), api("GET", "/api/latency").catch(() => null)]);
   state.presets = data.presets;
   state.loaded = data.loaded;
+  state.measuredMs = lat?.by_buffer ?? {};
   renderList();
 }
 
@@ -231,7 +247,7 @@ function openEditor(id, preset) {
   $("#f-desc").value = p.description;
   const sel = $("#f-buf");
   sel.replaceChildren(...BUFFER_SIZES.map((b) =>
-    el("option", { value: b, textContent: `${b} samples (≈${latencyMs(b).toFixed(1)} ms)` })));
+    el("option", { value: b, textContent: `${b} samples (${latencyText(b)})` })));
   if (!BUFFER_SIZES.includes(p.buffer_size)) sel.append(el("option", { value: p.buffer_size, textContent: p.buffer_size }));
   sel.value = String(p.buffer_size);
   $("#f-buf-hint").textContent = "smallest safe size, from profiling";
@@ -373,9 +389,9 @@ async function deletePreset() {
 
 let currentView = null;
 function show(view) {
-  for (const v of ["list", "edit", "live", "takes"]) $(`#view-${v}`).hidden = view !== v;
+  for (const v of ["list", "edit", "live", "takes", "latency"]) $(`#view-${v}`).hidden = view !== v;
   document.body.classList.toggle("editing", view === "edit");
-  document.body.classList.toggle("compact", view === "live" || view === "takes");
+  document.body.classList.toggle("compact", view === "live" || view === "takes" || view === "latency");
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.classList.toggle("on", a.dataset.tab === view || (view === "edit" && a.dataset.tab === "list")));
   if (view !== currentView) window.scrollTo(0, 0);
@@ -402,6 +418,8 @@ async function route() {
       show("live");
     } else if (location.hash === "#/takes") {
       show("takes");
+    } else if (location.hash === "#/latency") {
+      show("latency");
     } else if (location.hash === "#/new") {
       openEditor(null, { format: 1, name: "New preset", description: "", buffer_size: 128,
         chain: [{ effect: "gain", params: {} }].filter((s) => state.effects[s.effect]) });

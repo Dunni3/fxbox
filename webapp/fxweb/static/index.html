@@ -16,6 +16,7 @@
       <a href="#/" data-tab="list">Presets</a>
       <a href="#/live" data-tab="live">Live</a>
       <a href="#/takes" data-tab="takes">Takes</a>
+      <a href="#/latency" data-tab="latency">Latency</a>
     </nav>
     <a id="rec-pill" class="rec-pill" href="#/live" hidden title="Recording: open the Live page">● REC <span></span></a>
     <span id="engine-badge" class="badge" title="Engine backend">…</span>
@@ -247,6 +248,107 @@
       </div>
       <ul id="take-list" class="takes"></ul>
     </section>
+    <section id="view-latency" class="view latency" hidden>
+      <div class="section-head">
+        <h1>Latency</h1>
+        <span id="lat-mode" class="chip warn" hidden></span>
+      </div>
+      <p class="lat-intro">How long a note takes to get through the box, from the Pisound's input to its
+        output. It is measured by playing a test tone out through a cable and timing its return.
+        <a href="/explainers/latency.html" target="_blank" rel="noopener">Why it matters</a></p>
+
+      <div class="lat-card" id="lat-now">
+        <div class="eyebrow">Running now</div>
+        <div id="lat-now-cfg" class="lat-now-cfg">—</div>
+        <dl class="health feats lat-tiles">
+          <div class="tile" data-k="lat-measured"><dt>Measured</dt><dd>—</dd></div>
+          <div class="tile" data-k="lat-model"><dt>Model</dt><dd>—</dd></div>
+          <div class="tile" data-k="lat-jack"><dt>JACK says</dt><dd>—</dd></div>
+        </dl>
+        <p class="cap" id="lat-now-cap"></p>
+      </div>
+
+      <div class="lat-card" id="lat-control">
+        <div id="lat-idle">
+          <div class="lat-start-row">
+            <label class="lat-pick"><span>What to measure</span><select id="lat-plan"></select></label>
+            <label class="lat-pick narrow"><span>Each for</span>
+              <select id="lat-seconds">
+                <option value="4">4 s</option><option value="8" selected>8 s</option>
+                <option value="15">15 s</option><option value="30">30 s</option>
+              </select></label>
+          </div>
+          <p class="cap" id="lat-plan-about"></p>
+          <button type="button" id="lat-open" class="btn primary wide-btn">Measure…</button>
+          <p class="note bad-note" id="lat-last-error"></p>
+        </div>
+
+        <div id="lat-confirm" hidden>
+          <h2>Before it starts</h2>
+          <p class="lat-warn" id="lat-warn"></p>
+          <ol class="lat-steps">
+            <li>Turn the amp off, or unplug it from the Pisound <b>OUT</b> socket.</li>
+            <li>Unplug the guitar from the Pisound <b>IN</b> socket.</li>
+            <li>Keep the loopback cable <b>out</b> for now. This page asks for it once the audio has
+              stopped: one ¼″ cable from <b>OUT</b> to <b>IN</b>.</li>
+          </ol>
+          <p class="cap">Leave the Pisound gain knob where it is. If no tone comes back, turn the
+            <b>volume</b> knob up a little, not the gain knob.</p>
+          <div class="lat-buttons">
+            <button type="button" id="lat-start" class="btn primary">Stop the audio and start</button>
+            <button type="button" id="lat-back" class="btn ghost">Not now</button>
+          </div>
+        </div>
+
+        <div id="lat-progress" hidden>
+          <div class="lat-phase"><i id="lat-dot"></i><b id="lat-phase">…</b><span id="lat-count"></span></div>
+          <p id="lat-message" class="lat-message"></p>
+          <div class="lat-live"><span id="lat-live-ms">—</span><small id="lat-live-sub"></small></div>
+          <div class="gc-bar"><div id="lat-fill"></div></div>
+          <div class="lat-buttons">
+            <button type="button" id="lat-skip" class="btn" hidden>The cable is already out</button>
+            <button type="button" id="lat-cancel" class="btn ghost danger">Cancel</button>
+          </div>
+        </div>
+
+        <div id="lat-held" hidden>
+          <p class="lat-warn" id="lat-held-text"></p>
+          <div class="lat-buttons">
+            <button type="button" id="lat-finish" class="btn primary">The cable is out: start the audio</button>
+            <button type="button" id="lat-restore" class="btn primary" hidden>Clean up</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="lat-card" id="lat-results">
+        <div class="lat-results-head">
+          <h2>Results</h2>
+          <select id="lat-run" class="mini-select" aria-label="Which run to show"></select>
+          <button type="button" id="lat-delete" class="linkish" hidden>Delete</button>
+        </div>
+        <p class="cap" id="lat-run-cap"></p>
+        <div id="lat-chart" class="lat-chart" role="list" aria-label="Measured latency per configuration"></div>
+        <div class="lat-axis" id="lat-axis" aria-hidden="true"></div>
+        <div class="lat-legend">
+          <span><i class="lg-bar"></i>measured</span>
+          <span><i class="lg-model"></i>model: 2 × buffer + 1 ms</span>
+          <span><i class="lg-jack"></i>what JACK reports</span>
+          <span><i class="lg-target"></i>10 ms target</span>
+        </div>
+        <p class="lat-detail" id="lat-detail">Tap a row for its numbers.</p>
+        <div class="lat-table-wrap">
+          <table class="lat-table">
+            <thead><tr><th>Configuration</th><th>Measured</th><th>Model</th><th>JACK says</th>
+              <th title="Measured minus what JACK reports: mostly the converters">Extra</th><th>Xruns</th></tr></thead>
+            <tbody id="lat-rows"></tbody>
+          </table>
+        </div>
+        <p class="cap"><b>Measured</b> is the real round trip. <b>Model</b> is the project's rule of thumb.
+          <b>JACK says</b> is what the audio server reports for its own buffers; it can't see the
+          converters, so <b>Extra</b> (measured minus JACK) is mostly their delay. <b>Xruns</b> are
+          missed audio deadlines (clicks) logged during the measurement.</p>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -285,5 +387,6 @@
 
   <script src="app.js"></script>
   <script src="live.js"></script>
+  <script src="latency.js"></script>
 </body>
 </html>
