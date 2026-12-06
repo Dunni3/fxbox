@@ -54,6 +54,9 @@ nav.toc a:focus-visible,button:focus-visible,select:focus-visible,input:focus-vi
 .eq{font-family:var(--body);font-size:1.06rem;background:var(--panel);border:1px solid var(--rule);border-left:3px solid var(--ink);border-radius:6px;padding:10px 14px;margin:4px 0 16px;overflow-x:auto;white-space:nowrap;line-height:1.9}
 .eq i,p i,li i{font-style:italic}
 .eq .c{color:var(--muted);font-family:var(--mono);font-size:.78rem;margin-left:10px}
+.frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;line-height:1.4}
+.frac>span{padding:0 8px}
+.frac>span:first-child{border-bottom:1px solid currentColor}
 .hl-p{color:var(--pole);font-weight:600}
 .hl-z{color:var(--zero);font-weight:600}
 ul,ol{margin:0 0 14px;padding-left:1.25em;max-width:62ch}
@@ -271,9 +274,44 @@ td:first-child{font-family:var(--mono);font-size:.82rem;white-space:nowrap;paddi
   <p>Here each <i>x</i>[<i>n</i>] is a whole arrow, a point on the circle, and not a single ordinary number. An actual audio sample is only the arrow’s height, and a height alone does not say where on the circle the arrow is. The subsection after next explains why it is still correct to calculate with whole arrows.</p>
   <p>One more piece of notation: <i>z</i><sup>−1</sup> means 1 ÷ <i>z</i>. It has length 1 and angle −ω, so multiplying by it turns an arrow <i>backward</i> by ω. It undoes one step.</p>
   <p class="note">Textbooks write <i>z</i> as <i>e</i><sup><i>i</i>ω</sup>. Read that as a label meaning “the point on the unit circle at angle ω” and nothing more is needed here.</p>
-  <p>And here is the payoff. The arrow’s position one sample earlier is</p>
+  <p>Here is why this notation is worth the trouble. The goal is to go from a filter’s coefficients straight to “what does it do to each frequency”, using a formula. The alternative is what the top graph of bench 2 does: feed in a test tone, wait for it to settle, and measure. To get a formula, every step of the filter has to become arithmetic we can solve. The step that matters most is delay. The arrow’s position one sample earlier is</p>
   <div class="eq"><i>x</i>[<i>n</i>−1] = <i>z</i><sup><i>n</i>−1</sup> = <i>z</i><sup><i>n</i></sup> · <i>z</i><sup>−1</sup> = <i>x</i>[<i>n</i>] · <i>z</i><sup>−1</sup></div>
-  <p><b>For a spinning arrow, delaying by one sample is the same as multiplying by <i>z</i><sup>−1</sup>.</b> A filter is made of delays, scalings and additions. For this kind of input, all three become ordinary arithmetic, and a filter equation becomes algebra.</p>
+  <p><b>For a spinning arrow, delaying by one sample is the same as multiplying by <i>z</i><sup>−1</sup>.</b> The rest of the page rests on this fact. A filter performs only three operations, and when the input is a spinning arrow, each of them becomes ordinary arithmetic:</p>
+  <table>
+    <thead><tr><th scope="col">Operation</th><th scope="col">What it does to the sound</th><th scope="col">What it becomes for a spinning arrow</th></tr></thead>
+    <tbody>
+      <tr><td>delay<br><i>x</i>[<i>n</i>−1]</td><td>Reaches into the past. This is the filter’s memory. It is also the only place frequency enters: one sample of delay is a big part of a cycle for a high frequency and a tiny part for a low one.</td><td>Multiply by <i>z</i><sup>−1</sup>: turn the arrow back by ω. A larger ω means a larger turn, which is that frequency dependence.</td></tr>
+      <tr><td>scale<br><i>a</i>·<i>y</i>[<i>n</i>−1]</td><td>The coefficients. Each one sets how much of a delayed copy goes into the mix.</td><td>Multiply by an ordinary number: stretch the arrow, or flip it if the number is negative.</td></tr>
+      <tr><td>add<br>… + …</td><td>Mixes the copies. Where they line up they reinforce, and where they oppose they cancel (bench 3b).</td><td>Complex addition: place the arrows tip to tail.</td></tr>
+    </tbody>
+  </table>
+  <p><b>Why this is useful.</b> Scaling and adding were arithmetic already. Delay was the obstacle. A filter rule ties each sample to earlier samples, and those are different numbers, so the rule could only be run forward one step at a time. For a spinning arrow, the earlier sample is the current sample times <i>z</i><sup>−1</sup>, so every term of the rule can be written in terms of the same sample. With all three operations written as arithmetic, the filter rule is no longer a step-by-step recipe that has to be run. It becomes an equation that can be solved. In section 5 every term of the rule turns into (something) × <i>z</i><sup><i>n</i></sup>, the <i>z</i><sup><i>n</i></sup> cancels, and what remains is one formula that gives the gain and phase shift at any frequency. That formula drew the bottom curve of bench 2 without any simulation. Read geometrically, it says gain = 1 ÷ (distance to a pole), and poles, zeros and the playground in section 6 are built on that reading.</p>
+
+  <h3>A first use: averaging two samples</h3>
+  <p>Here is that claim tried on the smallest filter that contains a delay. Each output is the average of the current input and the previous one:</p>
+  <div class="eq"><i>y</i>[<i>n</i>] = ½·<i>x</i>[<i>n</i>] + ½·<i>x</i>[<i>n</i>−1]</div>
+  <p>Suppose the input is a sine of some frequency. What comes out? The rule itself does not say. It tells you how to compute one sample from two others, and nothing about how tall the output wave ends up. Without arrows there are two ways to find out: run the filter on one test tone after another, or add ½·sin(ω<i>n</i>) and ½·sin(ω(<i>n</i>−1)) using trigonometric identities.</p>
+  <p>With arrows it takes one line. Let the input be the spinning arrow <i>x</i>[<i>n</i>] = <i>z</i><sup><i>n</i></sup> and replace the delay with a multiplication by <i>z</i><sup>−1</sup>:</p>
+  <div class="eq"><i>y</i>[<i>n</i>] = ½·<i>z</i><sup><i>n</i></sup> + ½·<i>z</i><sup><i>n</i></sup>·<i>z</i><sup>−1</sup> = (½ + ½·<i>z</i><sup>−1</sup>) · <i>z</i><sup><i>n</i></sup></div>
+  <p>The output is the input arrow multiplied by one fixed complex number, ½ + ½·<i>z</i><sup>−1</sup>. Multiplying by a complex number stretches an arrow and turns it. So the length of that number is the filter’s gain, and its angle is the phase shift, the two quantities section 3 asked for. No samples were computed.</p>
+  <p>Two things appear in that number, and they come from different places:</p>
+  <ul>
+    <li><b>The two ½’s are the filter.</b> They are its coefficients. They stay the same whatever sound goes through it.</li>
+    <li><b><i>z</i> is the input.</b> It is not part of the filter and not something the filter’s designer chooses. The input sine is a spinning arrow, and <i>z</i> is the step that arrow takes each sample: the number at angle ω on the unit circle. The input’s frequency sets ω, by ω = <i>f</i> ÷ 48,000 × 360°. A different input frequency means a different <i>z</i>.</li>
+  </ul>
+  <p>So ½ + ½·<i>z</i><sup>−1</sup> is one formula that covers every possible input sine. To use it, choose a frequency for the input, find that frequency’s <i>z</i><sup>−1</sup>, and work out the number. Each row of this table is one input sine sent through the same averaging filter:</p>
+  <table>
+    <thead><tr><th scope="col">Input sine</th><th scope="col">Its <i>z</i><sup>−1</sup></th><th scope="col">½ + ½·<i>z</i><sup>−1</sup></th><th scope="col">What comes out</th></tr></thead>
+    <tbody>
+      <tr><td>0 Hz<br>ω = 0°</td><td>1</td><td>1</td><td>The same sine, unchanged. Gain 1.</td></tr>
+      <tr><td>12,000 Hz<br>ω = 90°</td><td>−<i>i</i></td><td>½ − ½<i>i</i></td><td>A 12,000 Hz sine 0.71 times as tall (−3 dB), an eighth of a cycle late (phase shift −45°).</td></tr>
+      <tr><td>24,000 Hz<br>ω = 180°</td><td>−1</td><td>0</td><td>Silence. Gain 0.</td></tr>
+    </tbody>
+  </table>
+  <p>In the middle row, a 12,000 Hz input turns a quarter of a circle per sample, so ω = 90° and <i>z</i> points straight up. Then <i>z</i><sup>−1</sup> has angle −90°, so it points straight down: that is −<i>i</i>. Then ½ − ½<i>i</i> is the point half a unit right and half a unit down. It is about 0.71 from the center and 45° below the horizontal line.</p>
+  <p>The two ends agree with common sense. A signal that never changes is its own average. The fastest signal alternates +1, −1, +1, −1, and the average of any two neighbors is 0. The formula also gives everything in between, which common sense does not: the gain falls smoothly from 1 to 0 as the frequency rises. Averaging two samples is a gentle low-pass.</p>
+  <p>A real guitar note is many sines at once (section 3), and the filter treats each one by its own row. The low harmonics pass almost unchanged and the highest ones are weakened, so the note comes out slightly darker.</p>
+  <p>The remaining sections repeat this move on larger filters. Section 5 applies it to the feedback filter, where the output appears on both sides of the rule and the fixed number has to be solved for. Section 6 applies it to the biquad.</p>
 
   <h3>Arrows versus the real signal</h3>
   <p>A real audio signal is a single ordinary number per sample, not an arrow. The real signal is the arrow’s height. Working with the whole arrow is still valid, for this reason: the filter’s coefficients are ordinary numbers. Scaling an arrow by an ordinary number scales its height by that number. Adding two arrows adds their heights. Delaying an arrow delays its height. So if we filter the arrow and then take the height of the result, we get exactly what we would get by filtering the heights directly. We calculate with arrows because the algebra is easy, then read off the height at the end.</p>
@@ -284,23 +322,51 @@ td:first-child{font-family:var(--mono);font-size:.82rem;white-space:nowrap;paddi
   <p>Take the filter from section 1, <i>y</i>[<i>n</i>] = <i>x</i>[<i>n</i>] + <i>a</i>·<i>y</i>[<i>n</i>−1], and feed it the spinning arrow <i>x</i>[<i>n</i>] = <i>z</i><sup><i>n</i></sup>.</p>
   <p>Section 3 said the settled output has the same frequency, with a different amplitude and phase. In arrow terms: the output is the same spinning arrow, stretched by some factor and turned by some fixed angle. Stretching and turning is exactly what multiplying by a complex number does. So the output must have the form</p>
   <div class="eq"><i>y</i>[<i>n</i>] = <i>H</i> · <i>z</i><sup><i>n</i></sup></div>
-  <p>where <i>H</i> is one fixed complex number that does not change from sample to sample. Its length |<i>H</i>| is the gain. Its angle is the phase shift. Finding <i>H</i> is the whole problem. Substitute both signals into the filter rule:</p>
+  <p>where <i>H</i> is one fixed complex number that does not change from sample to sample. Its length |<i>H</i>| is the gain. Its angle is the phase shift. Finding <i>H</i> is the whole problem. For the averaging filter in section 4, <i>H</i> was ½ + ½·<i>z</i><sup>−1</sup> and could be read straight off, because that rule had no feedback. Here the output appears on both sides of the rule, so <i>H</i> has to be solved for. Substitute both signals into the filter rule:</p>
   <div class="eq">
     <i>H</i>·<i>z</i><sup><i>n</i></sup> = <i>z</i><sup><i>n</i></sup> + <i>a</i>·<i>H</i>·<i>z</i><sup><i>n</i>−1</sup> <span class="c">substitute</span><br>
     <i>H</i> = 1 + <i>a</i>·<i>H</i>·<i>z</i><sup>−1</sup> <span class="c">divide everything by zⁿ</span><br>
     <i>H</i> − <i>a</i>·<i>H</i>·<i>z</i><sup>−1</sup> = 1 <span class="c">move the H terms left</span><br>
     <i>H</i>·(1 − <i>a</i>·<i>z</i><sup>−1</sup>) = 1 <span class="c">factor out H</span><br>
     <i>H</i> = 1 / (1 − <i>a</i>·<i>z</i><sup>−1</sup>) <span class="c">divide</span><br>
-    <i>H</i> = <i>z</i> / (<i>z</i> − <i>a</i>) <span class="c">multiply top and bottom by z</span>
+    <i>H</i> = <i>z</i> / (<i>z</i> − <i>a</i>) <span class="c">multiply both parts of the fraction by z</span>
   </div>
-  <p>The sample number <i>n</i> cancelled out, which confirms that one fixed <i>H</i> works for all time. The result depends on <i>z</i>, and <i>z</i> depends on the frequency, so this single formula is the frequency response: pick a frequency, find its <i>z</i> on the circle, compute <i>H</i>.</p>
+  <p>The sample number <i>n</i> cancelled out, which confirms that one fixed <i>H</i> works for all time.</p>
   <p class="note">About “settled”: when a sine is first switched on, the output is <i>H</i>·<i>z</i><sup><i>n</i></sup> plus a leftover that shrinks like <i>a</i><sup><i>n</i></sup>, the same decaying tail as in bench 1. After that leftover has faded, only <i>H</i>·<i>z</i><sup><i>n</i></sup> remains.</p>
+  <h3>What <i>H</i> is</h3>
+  <p><i>H</i> is a <b>complex number</b>: an arrow with a length and an angle, like <i>z</i> and every other arrow on this page. It is the number the input arrow is multiplied by on its way through the filter. Its two parts are the two quantities section 3 asked for, and each of them is an ordinary number:</p>
+  <ul>
+    <li>The <b>length</b> of <i>H</i>, written |<i>H</i>|, is the gain. It is an ordinary positive number such as 10 or 0.5.</li>
+    <li>The <b>angle</b> of <i>H</i> is the phase shift. It is an ordinary number of degrees.</li>
+  </ul>
+  <p><i>H</i> stays the same from sample to sample, but it is not one number for the whole filter. The formula contains <i>z</i>, and <i>z</i> belongs to the input: it is set by the frequency of the input sine (section 4). So each input frequency has its own <i>H</i>. The formula works like a machine. Put in the <i>z</i> of an input sine, and out comes the complex number that says what the filter does to that sine. The only part of the formula that belongs to the filter is the coefficient <i>a</i>.</p>
+  <p>Here is the machine used three times, for the filter with <i>a</i> = 0.9:</p>
+  <table>
+    <thead><tr><th scope="col">Input sine</th><th scope="col">Its <i>z</i></th><th scope="col"><i>H</i> = <i>z</i> / (<i>z</i> − 0.9)</th><th scope="col">What comes out</th></tr></thead>
+    <tbody>
+      <tr><td>0 Hz<br>ω = 0°</td><td>1</td><td>1 / 0.1 = 10</td><td>A sine 10 times as tall (+20 dB), not shifted.</td></tr>
+      <tr><td>12,000 Hz<br>ω = 90°</td><td><i>i</i></td><td><i>i</i> / (<i>i</i> − 0.9), which has length 0.74 and angle −42°</td><td>A sine 0.74 times as tall (−2.6 dB), 42° of a cycle late.</td></tr>
+      <tr><td>24,000 Hz<br>ω = 180°</td><td>−1</td><td>−1 / −1.9 = 0.53</td><td>A sine 0.53 times as tall (−5.6 dB), not shifted.</td></tr>
+    </tbody>
+  </table>
+  <p>In the first and last rows <i>H</i> lands on the horizontal line, so it is an ordinary positive number: its angle is 0° and there is no phase shift. In the middle row it lands off the line. There the number <i>i</i> − 0.9 is the point 0.9 to the left and 1 up, which is about 1.35 from the center at an angle of 132°. Dividing divides the lengths and subtracts the angles: 1 ÷ 1.35 ≈ 0.74, and 90° − 132° = −42°.</p>
+  <p>These are three points on the bottom curve of bench 2 with <i>a</i> = 0.9. Doing the same for every input frequency gives the whole curve, and that complete list of gains and phase shifts is the <b>frequency response</b> from section 3.</p>
+
   <h3>The gain is a distance</h3>
-  <p>The gain is the length of <i>H</i>. Dividing complex numbers divides their lengths, so</p>
+  <p>The formula for <i>H</i> is a fraction. Drawn with one part above the line and one part below it:</p>
+  <div class="eq"><i>H</i> = <span class="frac"><span><i>z</i></span><span><i>z</i> − <i>a</i></span></span> <span class="c">top: z &nbsp;·&nbsp; bottom: z − a</span></div>
+  <p>From here on, the <b>top</b> of <i>H</i> means the part above the line (the numerator) and the <b>bottom</b> means the part below it (the denominator). Both are complex numbers. The top is <i>z</i>, the input’s point on the circle. The bottom is <i>z</i> − <i>a</i>, which by the subtraction fact from section 4 is the arrow that reaches from the point <i>a</i> to the point <i>z</i>.</p>
+  <p>The gain is the length of <i>H</i>. Dividing complex numbers divides their lengths, so the gain is the length of the top divided by the length of the bottom:</p>
   <div class="eq">gain = |<i>H</i>| = |<i>z</i>| / |<i>z</i> − <i>a</i>| = 1 / |<i>z</i> − <i>a</i>|</div>
-  <p>The top is 1 because <i>z</i> is on the unit circle. The bottom, by the subtraction fact from section 4, is the <b>distance</b> from the point <i>z</i> to the point <i>a</i>. The point <i>z</i> is your frequency’s spot on the circle. The point <i>a</i> is the filter’s coefficient, sitting on the horizontal line.</p>
+  <p>The length of the top is 1, because <i>z</i> is on the unit circle. The length of the bottom is the <b>distance</b> between the point <i>a</i> and the point <i>z</i>. The point <i>z</i> is the input frequency’s spot on the circle. The point <i>a</i> is the filter’s coefficient, sitting on the horizontal line.</p>
   <div class="eq"><b>gain at a frequency = 1 ÷ (distance from that frequency’s point to <i>a</i>)</b></div>
-  <p>Two words come from this formula. A <b>pole</b> of a filter is a value of <i>z</i> that makes the bottom of <i>H</i> zero, so that <i>H</i> becomes infinite. Here the bottom is <i>z</i> − <i>a</i>, so there is one pole, at <i>z</i> = <i>a</i>. A <b>zero</b> is a value of <i>z</i> that makes the top zero, so that <i>H</i> = 0. Here the top is <i>z</i>, so there is one zero, at the center. Frequencies live on the circle and never land exactly on the pole, but the closer a frequency’s point is to the pole, the larger its gain. The name comes from picturing the gain as a tent held up by a pole at that spot.</p>
+  <h3>Poles and zeros</h3>
+  <p>Until now <i>z</i> has always been a point on the unit circle, because those are the points that stand for input sines. But the formula <i>z</i> / (<i>z</i> − <i>a</i>) is plain arithmetic, and the arithmetic works for any complex number. So we can ask what the formula gives at a point inside the circle or outside it. Such a point is not a frequency that can be played. We ask because two kinds of special point explain the gain everywhere on the circle:</p>
+  <ul>
+    <li>A <b>pole</b> is a point where the bottom of <i>H</i> equals zero. Dividing by something close to zero gives a huge result, so <i>H</i> is enormous near a pole and has no finite value exactly on it. Here the bottom is <i>z</i> − <i>a</i>, which equals zero when <i>z</i> = <i>a</i>. So this filter has one pole, and it is the point <i>a</i>.</li>
+    <li>A <b>zero</b> is a point where the top of <i>H</i> equals zero, which makes <i>H</i> = 0. Here the top is <i>z</i>, which equals zero only at the center. So this filter has one zero, at the center.</li>
+  </ul>
+  <p>Poles and zeros belong to the filter. They are fixed marks on the plane, placed by the coefficients, and they stay put whatever the input is. The input’s point <i>z</i> is the thing that moves: it travels along the circle as the input frequency changes. With the pole inside the circle, <i>z</i> never lands on it. What matters is how near it comes, because the gain is 1 ÷ (distance to the pole): the closer a frequency’s point is to the pole, the larger that frequency’s gain. The name comes from picturing the gain as a tent held up by a pole at that spot.</p>
   <div class="bench">
     <div class="tag">Bench 4 · gain = 1 / distance to the pole</div>
     <canvas id="w4c" class="drag" aria-label="Unit circle with a pole and a draggable frequency point"></canvas>
@@ -310,7 +376,7 @@ td:first-child{font-family:var(--mono);font-size:.82rem;white-space:nowrap;paddi
     <div class="read" id="w4r"></div>
     <canvas id="w4m" aria-label="Gain versus frequency for the one-pole filter"></canvas>
   </div>
-  <p>With <i>a</i> = 0.9 the pole sits just inside the circle next to the 0 Hz point. Low frequencies are about 0.1 away from it, so their gain is about 10. The 24 kHz point is on the far side, 1.9 away, so its gain is about 0.53. That is the whole low-pass curve from bench 2, obtained with a ruler. Slide the pole to the left side and the high frequencies become the near ones: a high-pass.</p>
+  <p>With <i>a</i> = 0.9 the pole sits just inside the circle next to the 0 Hz point. Low frequencies are about 0.1 away from it, so their gain is about 10. The 24 kHz point is on the far side, 1.9 away, so its gain is about 0.53. Those are the first and last rows of the table above, read off as distances. That is the whole low-pass curve from bench 2, obtained with a ruler. Slide the pole to the left side and the high frequencies become the near ones: a high-pass.</p>
   <p>The zero at the center does nothing to the gain, because every point of the circle is the same distance, 1, from the center.</p>
   <p>Stability also has a place in this picture. In bench 1 the filter was stable when |<i>a</i>| &lt; 1. In the picture that reads: <b>the pole is inside the unit circle</b>. A pole outside the circle is the growing tail. In that case the output never settles, and the gain formula stops describing anything real.</p>
 </section>

@@ -36,7 +36,7 @@ Keep the Pi cool: throttling causes missed deadlines.
 
 ## Planned architecture (to be decided in early milestones)
 
-- Audio server: JACK2 or PipeWire (decide in M1; JACK is simpler to reason about for fixed buffers)
+- Audio server: JACK2 (used for M1 first sound: `jackd2` on `hw:pisound`, 48 kHz, 128 samples; simpler to reason about for fixed buffers than PipeWire)
 - Effects: C++ and/or Faust, compiled on the Pi. Candidate formats: standalone JACK client vs LV2 plugins (LV2 would also work inside MODEP, the browser-based pedalboard, as a quick-start option)
 - Web app: small server on the Pi (Python or Node) serving a phone-friendly UI; talks to the audio engine to list/load presets and edit settings
 - Presets: files in the repo (effect id + parameters + recommended buffer size)
