@@ -73,7 +73,7 @@ h2 small, .field small { color: var(--muted); font-weight: 400; }
 .now-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .eyebrow { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .now-name { font-size: 1.4rem; font-weight: 700; overflow-wrap: anywhere; }
-.health { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 12px 0 0; }
+.health { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 12px 0 0; }
 .tile { background: var(--surface-2); border-radius: 10px; padding: 8px 6px; text-align: center; min-width: 0; }
 .tile dt { font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .tile dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; font-size: .95rem; white-space: nowrap; }
@@ -84,7 +84,9 @@ h2 small, .field small { color: var(--muted); font-weight: 400; }
 .note { margin: 8px 2px 0; font-size: .78rem; color: var(--muted); }
 .note:empty { display: none; }
 .note a { color: var(--accent); white-space: nowrap; }
-@media (max-width: 360px) { .health { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 480px) { .health { grid-template-columns: repeat(3, 1fr); } }
+.muted-banner { margin: 12px 0 0; padding: 10px 14px; border-radius: var(--radius); font-size: .88rem; font-weight: 600;
+  color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--surface)); border: 1px solid var(--bad); }
 /* While editing, shrink the card to one line so the controls get the screen. */
 body.editing .now { padding: 10px 14px; }
 body.editing .now-name { font-size: 1.05rem; }
@@ -96,6 +98,9 @@ body.editing .health, body.editing .note { display: none; }
 .chip { font-size: .72rem; border-radius: 99px; padding: 2px 9px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
 .chip.on { background: var(--accent); color: var(--accent-ink); font-weight: 650; }
 .chip.warn { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.chip.live { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); font-weight: 650; }
+.chip.live::before { content: "● "; }
+.edit-chips { display: flex; gap: 6px; }
 
 .presets { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .preset { display: flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

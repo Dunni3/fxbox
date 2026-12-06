@@ -4,6 +4,7 @@
 const SAMPLE_RATE = 48000;
 const BUFFER_SIZES = [16, 32, 64, 128, 256, 512, 1024, 2048];
 const HEALTH_POLL_MS = 2000;
+const PARAM_SEND_MS = 33;  // a moving slider sends at most ~30 messages a second
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, props = {}, ...kids) => {
@@ -17,9 +18,10 @@ const state = {
   effects: {},     // id -> effect info
   presets: [],
   loaded: null,    // {id, name, buffer_size, modified}
-  draft: null,     // {id|null, preset}
+  draft: null,     // {id|null, preset, live}: live = the engine runs this very chain, so sliders reach it
   dirty: false,
   lastXruns: null,
+  lastGuard: null,
   measuredMs: {},  // buffer size -> measured round trip, for the way jackd runs now (Latency page)
 };
 
@@ -54,6 +56,20 @@ function decimals(step) { return step >= 1 ? 0 : step >= 0.1 ? 1 : 2; }
 function roundTo(v, step) { const d = decimals(step); return Number(v.toFixed(d)); }
 function fmtNum(v) { return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6))); }
 
+// How a slider's position maps to a parameter's value. Frequencies get a logarithmic
+// scale, because pitch is: each octave (a doubling in Hz) takes the same distance, so
+// 100 to 200 Hz gets as much room as 5 to 10 kHz. Everything else is linear.
+function sliderScale(spec, lo = spec.min, hi = spec.max) {
+  if (spec.unit === "Hz" && lo > 0) {
+    const a = Math.log(lo), b = Math.log(hi), N = 1000;
+    return { log: true, min: 0, max: N, step: 1,
+      toValue: (pos) => Math.min(hi, Math.max(lo, Number(Math.exp(a + (b - a) * pos / N).toPrecision(3)))),
+      toPos: (v) => (Math.log(Math.min(hi, Math.max(lo, v))) - a) / (b - a) * N };
+  }
+  const step = stepFor({ min: lo, max: hi });
+  return { log: false, min: lo, max: hi, step, toValue: (pos) => roundTo(pos, step), toPos: (v) => v };
+}
+
 let toastTimer;
 function toast(msg, isError = false) {
   const t = $("#toast");
@@ -70,6 +86,49 @@ async function busy(btn, fn) {
   try { return await fn(); }
   catch (e) { toast(e.message, true); }
   finally { btn.disabled = was; }
+}
+
+// ---------- live parameters ----------
+
+// Sliders send their values to the running effect through here. Changes are merged per
+// effect and sent one request at a time, at most every PARAM_SEND_MS, so a drag sends the
+// newest values about 30 times a second and they never arrive out of order. Everything
+// merged into one message takes effect in the same audio block.
+const paramQueue = { pending: new Map(), busy: false, lastSent: 0, timer: null };
+
+function sendParams(slot, effect, params, onError) {
+  const msg = paramQueue.pending.get(slot) ?? { slot, effect, params: {} };
+  if (msg.effect !== effect) msg.params = {};
+  Object.assign(msg, { effect, onError });
+  Object.assign(msg.params, params);
+  paramQueue.pending.set(slot, msg);
+  pumpParams();
+}
+
+async function pumpParams() {
+  const q = paramQueue;
+  if (q.busy || !q.pending.size) return;
+  const wait = q.lastSent + PARAM_SEND_MS - performance.now();
+  if (wait > 0) {
+    q.timer ??= setTimeout(() => { q.timer = null; pumpParams(); }, wait);
+    return;
+  }
+  const [slot, msg] = q.pending.entries().next().value;
+  q.pending.delete(slot);
+  q.busy = true;
+  q.lastSent = performance.now();
+  try {
+    const r = await api("POST", "/api/engine/params", { slot, effect: msg.effect, params: msg.params });
+    state.loaded = r.loaded;
+    renderLoaded();
+  } catch (e) {
+    q.pending.clear();
+    toast(e.message, true);
+    msg.onError?.(e);
+  } finally {
+    q.busy = false;
+    pumpParams();
+  }
 }
 
 // ---------- now playing + health ----------
@@ -105,6 +164,7 @@ function renderHealth(h) {
   setTile("xruns", String(h.xruns), h.xruns > 0 ? "warn" : "");
   setTile("temp", h.cpu_temp_c == null ? "—" : `${Math.round(h.cpu_temp_c)}°C`,
     h.cpu_temp_c >= 80 ? "bad" : h.cpu_temp_c >= 70 ? "warn" : "");
+  renderGuard(h);
 
   if (state.lastXruns != null && h.xruns > state.lastXruns) {
     const t = $('.tile[data-k="xruns"]');
@@ -112,7 +172,7 @@ function renderHealth(h) {
   }
   state.lastXruns = h.xruns;
 
-  const notes = [];
+  const notes = guardNotes(h);
   if (h.engine === "fake") notes.push("Fake engine: DSP and xruns are simulated.");
   if (h.engine !== "fake" && !h.running) notes.push("The audio engine isn't running, so presets can't be loaded.");
   if (h.latency_ms != null) {
@@ -127,6 +187,48 @@ function renderHealth(h) {
     note.append(" ", el("a", { href: "#/latency", textContent: h.latency_measured ? "Measurements ›" : "Measure it ›" }));
   }
   $('.tile[data-k="latency"]').title = h.latency_measured ? "Measured round trip" : "Estimated round trip";
+}
+
+// The output guard: the engine's last stage. A limiter holds the output at the ceiling,
+// and a trip mutes it when the chain produces garbage (see engine/include/fx/guard.h).
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+function renderGuard(h) {
+  const count = (n) => n >= 10000 ? `${Math.round(n / 1000)}k` : String(n);
+  const [text, level] = !h.running ? ["—", ""]
+    : h.output_muted ? ["muted", "bad"]
+    : h.guard_trips ? [plural(h.guard_trips, "trip"), "warn"]
+    : h.limited_blocks ? [`${count(h.limited_blocks)} lim`, "warn"]
+    : ["ok", ""];
+  setTile("guard", text, level);
+  const key = `${h.guard_trips}/${h.limited_blocks}`;
+  if (state.lastGuard != null && key !== state.lastGuard && (h.guard_trips || h.limited_blocks)) {
+    const t = $('.tile[data-k="guard"]');
+    t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash");
+  }
+  state.lastGuard = key;
+  $('.tile[data-k="guard"]').title = guardNotes(h).join(" ") ||
+    `Output guard: nothing limited or cut. Ceiling ${fmtDb(h.guard_ceiling_db)}.`;
+
+  // A muted output must be visible on every page, not only where the tiles show.
+  const banner = $("#muted-banner");
+  banner.hidden = !h.output_muted;
+  if (h.output_muted) {
+    banner.textContent = h.guard_latched
+      ? "Output muted. The effect chain ran away (a huge level, or not a number), and did it again after being rebuilt, so the settings are the cause. Change a setting or load a preset to bring the sound back."
+      : "Output muted for a moment: the effect chain ran away. Rebuilding it…";
+  }
+}
+
+const fmtDb = (db) => `${String(Number(db.toFixed(1))).replace("-", "−")} dBFS`;
+
+function guardNotes(h) {
+  const notes = [];
+  if (!h.running) return notes;
+  if (h.guard_trips) notes.push(`The output guard has cut the sound ${h.guard_trips === 1 ? "once" : `${h.guard_trips} times`} since the engine started, because the chain produced a runaway level or broken numbers.`);
+  if (h.limited_blocks) notes.push(`The limiter held the output at ${fmtDb(h.guard_ceiling_db)} in ${plural(h.limited_blocks, "block")}: the chain was louder than that.`);
+  if (h.guard_ceiling_db < -1.05) notes.push(`Output ceiling is lowered to ${fmtDb(h.guard_ceiling_db)} (set on the Lab page; loading a preset puts it back).`);
+  return notes;
 }
 
 // One line under the health tiles: the input-gain controls as written down on the Live
@@ -167,6 +269,9 @@ async function pollHealth() {
       state.loaded = e.loaded;
       renderLoaded();
     }
+    // Someone loaded another preset (another phone, the Lab): this editor's sliders no longer reach the sound.
+    if (state.draft?.live && (e.loaded?.id ?? null) !== state.draft.id) setDraftLive(false);
+    document.dispatchEvent(new CustomEvent("fx:health", { detail: { health: h, loaded: e.loaded } }));
   } catch {
     $("#health-note").textContent = "Can't reach the box. Is the phone on its Wi-Fi?";
   }
@@ -239,9 +344,30 @@ function markDirty(on = true) {
   $("#edit-dirty").hidden = !on;
 }
 
-function openEditor(id, preset) {
-  state.draft = { id, preset: withDefaults(preset) };
-  markDirty(id === null);
+// "Live": the engine is running the chain this editor shows, so a slider can send its
+// value straight to the running effect. Adding, removing or moving an effect breaks the
+// link (the running chain no longer has the same slots) until Try or Save loads the draft.
+function setDraftLive(on) {
+  state.draft.live = on;
+  $("#edit-live").hidden = !on;
+  $("#chain-hint").textContent = on
+    ? "signal flows top to bottom · sliders change the sound as you move them"
+    : "signal flows top to bottom";
+}
+
+function chainChanged() {
+  if (state.draft.live) {
+    setDraftLive(false);
+    toast("Chain changed: tap Try to hear it");
+  }
+  markDirty();
+  renderChain();
+}
+
+function openEditor(id, preset, { live = false, dirty = id === null } = {}) {
+  state.draft = { id, preset: withDefaults(preset), live };
+  setDraftLive(live);
+  markDirty(dirty);
   const p = state.draft.preset;
   $("#f-name").value = p.name;
   $("#f-desc").value = p.description;
@@ -276,9 +402,7 @@ function renderChain() {
     head.append(
       mk("↑", "Move up", i === 0, () => moveSlot(i, -1)),
       mk("↓", "Move down", i === chain.length - 1, () => moveSlot(i, 1)),
-      mk("✕", "Remove effect", false, () => {
-        chain.splice(i, 1); markDirty(); renderChain();
-      }),
+      mk("✕", "Remove effect", false, () => { chain.splice(i, 1); chainChanged(); }),
     );
     li.append(head);
     if (info?.description) li.append(el("p", { className: "slot-desc", textContent: info.description }));
@@ -288,10 +412,11 @@ function renderChain() {
 }
 
 function paramRow(slot, spec, slotIndex) {
-  const step = stepFor(spec);
+  const scale = sliderScale(spec);
   const id = `p-${slotIndex}-${spec.id}`;
   const row = el("div", { className: "param" });
-  const range = el("input", { type: "range", min: spec.min, max: spec.max, step, value: slot.params[spec.id] });
+  const range = el("input", { type: "range", min: scale.min, max: scale.max, step: scale.step });
+  range.value = scale.toPos(slot.params[spec.id]);
   range.setAttribute("aria-label", `${spec.name} slider`);
   const num = el("input", { type: "number", id, min: spec.min, max: spec.max, step: "any", inputMode: "decimal" });
   num.value = fmtNum(slot.params[spec.id]);
@@ -301,12 +426,13 @@ function paramRow(slot, spec, slotIndex) {
   const sync = () => { reset.hidden = slot.params[spec.id] === spec.default; };
   const set = (v, from) => {
     slot.params[spec.id] = v;
-    if (from !== range) range.value = v;
+    if (from !== range) range.value = scale.toPos(v);
     if (from !== num) num.value = fmtNum(v);
     num.classList.remove("invalid"); err.hidden = true;
     markDirty(); sync();
+    if (state.draft.live) sendParams(slotIndex, slot.effect, { [spec.id]: v }, () => setDraftLive(false));
   };
-  range.addEventListener("input", () => set(roundTo(Number(range.value), step), range));
+  range.addEventListener("input", () => set(scale.toValue(Number(range.value)), range));
   num.addEventListener("input", () => {
     const v = Number(num.value);
     if (num.value.trim() === "" || !Number.isFinite(v) || v < spec.min || v > spec.max) {
@@ -332,7 +458,7 @@ function paramRow(slot, spec, slotIndex) {
 function moveSlot(i, d) {
   const c = state.draft.preset.chain;
   [c[i], c[i + d]] = [c[i + d], c[i]];
-  markDirty(); renderChain();
+  chainChanged();
 }
 
 function draftPreset() {
@@ -348,6 +474,7 @@ async function save() {
   if (state.draft.id === null) return saveAs(preset);
   const r = await api("PUT", `/api/presets/${encodeURIComponent(state.draft.id)}`, { preset });
   markDirty(false);
+  if (r.reloaded) setDraftLive(true);  // the engine now runs exactly what was saved
   toast(r.reloaded ? `Saved and reloaded ${r.preset.name}` : `Saved ${r.preset.name}`);
   await refreshList();
   pollHealth();
@@ -372,6 +499,7 @@ async function tryDraft() {
   const r = await api("POST", "/api/engine/load", { preset, preset_id: state.draft.id });
   state.loaded = r.loaded;
   renderLoaded();
+  setDraftLive(true);  // the engine now runs this draft's chain
   toast(`Playing your edits of ${preset.name} (not saved)`);
   pollHealth();
 }
@@ -411,8 +539,14 @@ async function route() {
   try {
     if (m) {
       const id = decodeURIComponent(m[1]);
-      const r = await api("GET", `/api/presets/${encodeURIComponent(id)}`);
-      openEditor(id, r.preset);
+      const [r, running] = await Promise.all([api("GET", `/api/presets/${encodeURIComponent(id)}`),
+        api("GET", "/api/engine/preset").catch(() => null)]);
+      // If this preset is the one playing, the sliders go live. If it is playing with
+      // changes that aren't saved, show those: the editor shows what you hear.
+      const playing = running?.loaded?.id === id && running.preset;
+      const unsaved = playing && running.loaded.modified;
+      openEditor(id, unsaved ? running.preset : r.preset, { live: !!playing, dirty: !!unsaved });
+      if (unsaved) toast("Showing the settings that are playing (not saved yet)");
       show("edit");
     } else if (location.hash === "#/live") {
       show("live");
@@ -446,7 +580,7 @@ async function init() {
   $("#f-buf").addEventListener("change", () => markDirty());
   $("#add-btn").addEventListener("click", () => {
     state.draft.preset.chain.push(withDefaults({ chain: [{ effect: $("#add-effect").value }] }).chain[0]);
-    markDirty(); renderChain();
+    chainChanged();
     $("#chain").lastElementChild?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
   $("#edit-form").addEventListener("submit", (e) => e.preventDefault());

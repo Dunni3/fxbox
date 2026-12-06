@@ -23,6 +23,7 @@
   </header>
 
   <main>
+    <p id="muted-banner" class="muted-banner" role="alert" hidden></p>
     <section class="now" aria-label="Now playing">
       <div class="now-row">
         <div>
@@ -37,6 +38,7 @@
         <div class="tile" data-k="dsp"><dt>DSP</dt><dd>—</dd></div>
         <div class="tile" data-k="xruns"><dt>Xruns</dt><dd>—</dd></div>
         <div class="tile" data-k="temp"><dt>CPU</dt><dd>—</dd></div>
+        <div class="tile" data-k="guard"><dt>Guard</dt><dd>—</dd></div>
       </dl>
       <p id="health-note" class="note"></p>
       <p id="gain-line" class="note gain-line"></p>
@@ -53,7 +55,10 @@
     <section id="view-edit" class="view" hidden>
       <div class="section-head">
         <a class="back" href="#/">‹ Presets</a>
-        <span id="edit-dirty" class="chip" hidden>edited</span>
+        <span class="edit-chips">
+          <span id="edit-live" class="chip live" hidden title="The engine is running this chain: sliders change the sound as you move them">live</span>
+          <span id="edit-dirty" class="chip" hidden>edited</span>
+        </span>
       </div>
       <form id="edit-form" autocomplete="off" novalidate>
         <label class="field">
@@ -69,7 +74,7 @@
           <select id="f-buf"></select>
         </label>
 
-        <h2>Chain <small>signal flows top to bottom</small></h2>
+        <h2>Chain <small id="chain-hint">signal flows top to bottom</small></h2>
         <ol id="chain" class="chain"></ol>
         <div class="add-row">
           <select id="add-effect" aria-label="Effect to add"></select>
