@@ -1,0 +1,42 @@
+# The JACK audio server on the Pisound. First of three units that start at
+# boot: fxbox-jackd -> fxbox-engine -> fxbox-web. Installed by
+# pi/install-services.sh. Logs:
+#   journalctl -u fxbox-jackd
+#
+# The flags live in /etc/default/fxbox-jackd (JACKD_ARGS), so a buffer size or
+# sync-mode change is a one-line edit followed by:
+#   sudo systemctl restart fxbox-jackd     (the engine restarts with it)
+#
+# Stopping this unit stops the engine too (PartOf= in fxbox-engine.service);
+# starting it starts the engine again (the engine is WantedBy= this unit).
+
+[Unit]
+Description=Guitar FX box: JACK audio server on the Pisound
+After=sound.target
+# Keep retrying for as long as it takes (the default gives up after 5 tries in 10 s).
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ian
+EnvironmentFile=/etc/default/fxbox-jackd
+# jackd normally reserves the sound card over the user's D-Bus session bus. A
+# system unit has no session bus, and jackd then refuses to open the card
+# ("Audio device hw:pisound cannot be acquired... Cannot initialize driver";
+# seen on this Pi, jackd 1.9.22). Nothing else on this box wants the Pisound,
+# so skip the reservation.
+Environment=JACK_NO_AUDIO_RESERVATION=1
+# At boot the Pisound's ALSA card can appear after this unit is started. Wait
+# up to 20 s for it, so jackd's first start is its only start.
+ExecStartPre=/usr/bin/timeout 20 /bin/sh -c 'until [ -e /proc/asound/pisound ]; do sleep 0.2; done'
+ExecStart=/usr/bin/jackd $JACKD_ARGS
+Restart=always
+RestartSec=2
+
+# A system unit does not get the PAM limits in /etc/security/limits.d/audio.conf,
+# so the real-time priority and memory locking that jackd -R needs are set here.
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

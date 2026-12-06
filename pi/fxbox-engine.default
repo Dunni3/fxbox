@@ -1,0 +1,14 @@
+# /etc/default/fxbox-engine: command-line flags for fxengine
+# (fxbox-engine.service). Installed once by pi/install-services.sh and never
+# overwritten, so edits here survive a re-install.
+#
+# After changing it:
+#   sudo systemctl restart fxbox-engine
+#
+#   --preset FILE     the preset the engine starts on, relative to the checkout
+#   --fixed-buffer    (not set) never change JACK's buffer size. Without it the
+#                     engine sets JACK's buffer to the buffer_size of each preset
+#                     the web app loads, which overrides -p in
+#                     /etc/default/fxbox-jackd. Add it to measure at a buffer
+#                     size the presets don't ask for.
+FXENGINE_ARGS="--preset presets/clean.json"

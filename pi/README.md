@@ -76,4 +76,12 @@ journalctl -u fxbox-net-trial
 If anything goes wrong and the Pi stays a hotspot, join `fxbox` from the Mac and
 `ssh ian@10.42.0.1`, or power-cycle it with home Wi-Fi in range.
 
-The web app has to be running for the phone test (it isn't a service yet; see the main README).
+The web app has to be running for the phone test. It starts at boot as `fxbox-web.service`; see
+"Auto-start on the Pi" in the main README (`systemctl status 'fxbox-*'` shows it).
+
+## Also in this directory: the boot services
+
+`fxbox-jackd.service`, `fxbox-engine.service`, `fxbox-web.service`, `fxbox-jackd.default` and
+`install-services.sh` start the audio server, the engine and the web app at boot. They are
+separate from the hotspot setup above and documented in the main README under
+"Auto-start on the Pi".

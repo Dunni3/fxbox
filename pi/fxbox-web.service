@@ -1,0 +1,47 @@
+# The web app on port 8080. Third of three units (fxbox-jackd -> fxbox-engine
+# -> fxbox-web). Installed by pi/install-services.sh. Logs:
+#   journalctl -u fxbox-web
+#
+# It runs the venv's script directly, not `uv run`, so it starts with no
+# network (the Pi is often its own hotspot). Prerequisites, once, while the Pi
+# has internet: `make build` and `uv sync --extra webapp`.
+#
+# The web server must never steal time from the audio thread: it runs niced,
+# with idle-class I/O.
+
+[Unit]
+Description=Guitar FX box: web app (port 8080)
+# Ordering only. The web app runs without the engine (health shows "not
+# running") and loads its preset into the engine again when the engine comes
+# back, so it neither pulls the engine in nor stops with it.
+After=network.target fxbox-engine.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ian
+WorkingDirectory=/home/ian/vibe-guitar
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ian/vibe-guitar/.venv/bin/fx-web --host 0.0.0.0 --port 8080 --fxrender build/fxrender --engine jack --live-source tap
+Restart=always
+RestartSec=2
+
+# Stopping: uvicorn waits for open connections before it exits, and the Live
+# page's stream never closes, so with a page open fx-web does not exit on
+# SIGTERM (nor on a second SIGINT; tried on the Pi). ExecStop asks politely,
+# gives it 2 s to finish requests in flight, then kills it. SuccessExitStatus
+# makes that SIGKILL a normal stop rather than a "failed" unit. Takes survive
+# it: a recording's WAV header is rewritten every second.
+# (systemd also runs ExecStop after a crash, with no MAINPID: hence the guard.)
+ExecStop=/bin/sh -c '[ -n "${MAINPID}" ] || exit 0; kill -TERM ${MAINPID}; timeout 2 tail --pid=${MAINPID} -f /dev/null; kill -KILL ${MAINPID} 2>/dev/null; true'
+SuccessExitStatus=SIGKILL
+TimeoutStopSec=5
+
+# Low priority: control latency doesn't matter, audio deadlines do.
+Nice=10
+IOSchedulingClass=idle
+# Pi 5 has cores 0-3. If the audio engine is pinned to core 3, keep this off it:
+# CPUAffinity=0-2
+
+[Install]
+WantedBy=multi-user.target

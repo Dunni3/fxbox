@@ -125,8 +125,8 @@ harness/fxharness/        Python: test signal generator, profiling harness
 webapp/fxweb/             Python web app: API, engine backends (fake, jack), static UI
 webapp/fxweb/live/        Live signal: sources (sim/tap/alsa), analysis, recording, SSE stream
 webapp/tests/             Web app tests, incl. Python-vs-C++ preset validator agreement
-webapp/guitar-fx-web@.service   systemd unit for the Pi (niced, off the audio core)
-pi/                       Pi system setup: Wi-Fi hotspot fallback + fxbox-net switch
+pi/                       Pi system setup: the three boot services (fxbox-jackd, fxbox-engine,
+                          fxbox-web) + installer; Wi-Fi hotspot fallback + fxbox-net switch
 test_audio/               Generated signals (gitignored); put real recordings in recordings/
 recordings/               Takes from the web app's Live page (gitignored): <id>.wav + <id>.json
 profiles/                 Profiling output (gitignored)
@@ -203,7 +203,8 @@ make webapp ENGINE=jack                                        # the web app
   loads its preset into it again on the next health poll.
 - It needs `libjack-jackd2-dev` to build with JACK. Without it (the Mac), it builds with only
   `--null`, a backend that processes a test tone on a timer, which is what the tests use.
-- Nothing starts on boot yet; all three are started by hand.
+- On the Pi all three start at boot as systemd services: see [Auto-start on the Pi](#auto-start-on-the-pi).
+  The commands above are for running them by hand.
 
 #### Live page and recording
 
@@ -250,15 +251,65 @@ about 1.4 ms per frame on the Mac (≈4% of one core at 30 frames/s), only while
 API: `/api/live`, `/api/live/sources`, `/api/live/source`, `/api/live/stream` (Server-Sent Events),
 `/api/live/record/{start,stop,mark,retro}`, `/api/recordings[/{id}[/audio?ch=N]]`.
 
-On the Pi, once while it has internet: `make build && uv sync --extra webapp`. Then run it as a
-service at low priority (`Nice=10`, idle I/O; uncomment `CPUAffinity=` to keep it off the audio
-core once that's pinned):
+#### Auto-start on the Pi
+
+Plug the Pi in and the guitar passes through: three systemd services start at boot, in order.
+Measured over two reboots: the guitar is connected through the engine 6 to 8 s after Linux
+starts, and the web app answers 3 s later. Add the Pi's firmware start-up before that on a cold
+power-up, and Wi-Fi (about 15 s after Linux starts) before a phone can reach it.
+
+| unit | runs | notes |
+|------|------|-------|
+| `fxbox-jackd` | `jackd $JACKD_ARGS` on the Pisound | flags in `/etc/default/fxbox-jackd` |
+| `fxbox-engine` | `fxengine $FXENGINE_ARGS` | flags in `/etc/default/fxbox-engine`; waits until JACK answers; comes back if it dies; stops, starts and restarts with jackd |
+| `fxbox-web` | `fx-web --engine jack --live-source tap` on port 8080 | `Nice=10`, idle I/O; keeps running while the engine is down |
+
+They run as the checkout's owner (`ian`), from `~/vibe-guitar`. The unit files and the installer
+are in `pi/`. Install or update, after `make build && uv sync --extra webapp` on the Pi (once,
+while it has internet):
 
 ```
-sudo cp webapp/guitar-fx-web@.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now guitar-fx-web@$USER    # assumes the repo is at ~/vibe-guitar
+make pi-services                     # on the Mac: copies pi/ to ian@fxbox.local and runs the installer
+sudo bash pi/install-services.sh     # or directly on the Pi, from the checkout
 ```
+
+Re-running is safe while playing: it only starts what isn't running. `--restart` also restarts
+all three (a short dropout), `--no-start` only installs and enables, `--uninstall` removes them.
+
+Day to day, on the Pi:
+
+```
+systemctl status 'fxbox-*'                                    # what is running
+journalctl -b -u fxbox-jackd -u fxbox-engine -u fxbox-web     # logs since boot (-f to follow)
+sudo systemctl stop fxbox-jackd fxbox-web                     # stop everything
+sudo systemctl start fxbox-jackd fxbox-web                    # start everything
+sudo systemctl restart fxbox-engine                           # just the engine (back on Clean)
+```
+
+- **Stopping jackd stops the engine, starting jackd starts it.** So `stop fxbox-jackd` frees the
+  Pisound for a jackd run by hand, and `start fxbox-jackd` puts the normal setup back. The web
+  app is independent: with the engine down it shows "not running", and it loads its preset into
+  the engine again when the engine returns.
+- **Changing jackd's flags** (buffer size, `-S` for synchronous mode): edit the one line in
+  `/etc/default/fxbox-jackd`, then `sudo systemctl restart fxbox-jackd`. The engine restarts with
+  it. The installer never overwrites the file.
+- **A preset's `buffer_size` wins over `-p`.** When the web app loads a preset, the engine sets
+  JACK's buffer to that preset's `buffer_size`, and the web app re-loads its preset whenever the
+  engine restarts. All presets say 128 today, so a jackd started with `-p 256` is back at 128
+  within a second. To hold another size, add `--fixed-buffer` to `FXENGINE_ARGS` in
+  `/etc/default/fxbox-engine` (then `sudo systemctl restart fxbox-engine`), or load a preset
+  with that `buffer_size`.
+- **xruns** are in jackd's log (`journalctl -b -u fxbox-jackd | grep -i xrun`) and in the web
+  app's health panel.
+- The engine starts on the preset named in `/etc/default/fxbox-engine` (`presets/clean.json`).
+  The last preset used is not remembered across a reboot.
+- `sudo systemctl stop fxbox-web` takes 2 s while a Live page is open: the page's stream keeps
+  the server from exiting by itself, so the unit kills it after a 2 s grace period.
+- Two things a system service needs that a login shell gets for free are handled by the units
+  and the installer: the real-time limits (`LimitRTPRIO`, `LimitMEMLOCK`), and
+  `JACK_NO_AUDIO_RESERVATION=1` because there is no D-Bus session to reserve the sound card on.
+  The installer also sets logind's `RemoveIPC=no`; otherwise logging out of the last SSH session
+  deletes the services' files in `/dev/shm` (JACK's sockets, the engine's control socket, the tap).
 
 ### Offline (no internet): the Pi's own hotspot
 

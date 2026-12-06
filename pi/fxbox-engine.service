@@ -1,0 +1,47 @@
+# fxengine: the JACK client the guitar runs through. Second of three units
+# (fxbox-jackd -> fxbox-engine -> fxbox-web). Installed by
+# pi/install-services.sh. Logs:
+#   journalctl -u fxbox-engine
+#
+# Its flags live in /etc/default/fxbox-engine (FXENGINE_ARGS): the preset it
+# starts on, and --fixed-buffer to stop presets from changing JACK's buffer
+# size. The web app loads other presets into it over /dev/shm/fxbox-engine.sock.
+
+[Unit]
+Description=Guitar FX box: effects engine (fxengine)
+# Starting the engine starts jackd; stopping or restarting jackd stops or
+# restarts the engine (PartOf=). Wants=, not Requires=: if jackd's first start
+# fails, this unit still starts and waits below, instead of being cancelled
+# with "dependency failed" and never retried.
+Wants=fxbox-jackd.service
+After=fxbox-jackd.service
+PartOf=fxbox-jackd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ian
+WorkingDirectory=/home/ian/vibe-guitar
+# Start only once the JACK server answers. If it doesn't within 20 s this
+# start fails and Restart= tries again.
+ExecStartPre=/usr/bin/jack_wait -w -t 20
+EnvironmentFile=/etc/default/fxbox-engine
+ExecStart=/home/ian/vibe-guitar/build/fxengine $FXENGINE_ARGS
+# "Started" should mean the control socket is there, so the web app (ordered
+# after this unit) finds the engine on its first try. The leading "-" means a
+# timeout here never fails the start.
+ExecStartPost=-/usr/bin/timeout 5 /bin/sh -c 'until [ -S /dev/shm/fxbox-engine.sock ]; do sleep 0.1; done'
+# always, not on-failure: the engine exits with 0 on a plain kill, and with
+# the engine gone the guitar is silent. Only systemctl stop keeps it down.
+Restart=always
+RestartSec=1
+TimeoutStopSec=5
+
+# The engine's audio thread is created by JACK inside this process and runs
+# SCHED_FIFO; fxengine also locks its memory (mlockall). Same limits as jackd.
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+
+[Install]
+# Start at boot, and whenever jackd is started.
+WantedBy=multi-user.target fxbox-jackd.service
