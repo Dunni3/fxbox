@@ -46,6 +46,7 @@ add_library(fxcore STATIC
   engine/src/live.cpp
   engine/effects/gain.cpp
   engine/effects/delay.cpp
+  engine/effects/biquad.cpp
 )
 target_include_directories(fxcore PUBLIC engine/include PRIVATE engine/effects)
 target_link_libraries(fxcore PUBLIC nlohmann_json::nlohmann_json)
@@ -89,4 +90,8 @@ if(FX_BUILD_TESTS)
   target_compile_definitions(fxtests PRIVATE FX_PRESETS_DIR="${CMAKE_SOURCE_DIR}/presets")
   target_compile_options(fxtests PRIVATE ${FX_WARNINGS})
   add_test(NAME fxtests COMMAND fxtests)
+  add_executable(fxfiltertests engine/tests/filter_tests.cpp)
+  target_link_libraries(fxfiltertests PRIVATE fxcore)
+  target_compile_options(fxfiltertests PRIVATE ${FX_WARNINGS})
+  add_test(NAME fxfiltertests COMMAND fxfiltertests)
 endif()
