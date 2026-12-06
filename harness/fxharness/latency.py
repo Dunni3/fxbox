@@ -26,9 +26,12 @@ What a run does to the box:
      it leaves the audio stopped ("held") rather than risk the loop; `finish`
      starts it. This also happens on an error, Ctrl-C or SIGTERM.
 
-Three modes share one code path: the real one, `--sandbox` (a second, dummy JACK
-server named "fxsbx" with a software loop; the real audio is not touched), and
-`--simulate` (no JACK at all, made-up numbers; for the laptop, tests and the UI).
+Four modes share one code path: the real one; `--loop software` ("dry": the real
+jackd and sound card in every configuration, but the tone loops inside JACK, so no
+cable is needed and nothing plays; the measured figure means nothing, the xruns
+and JACK's reported latencies are real); `--sandbox` (a second, dummy JACK server
+named "fxsbx"; the real audio is not touched); and `--simulate` (no JACK at all,
+made-up numbers; for the laptop, tests and the UI).
 
 Files, under --out (default profiles/latency/):
     state.json                 progress of the current or last run, rewritten often
@@ -634,6 +637,7 @@ class JackRig:
         self.engine: subprocess.Popen | None = None
         self.probe: subprocess.Popen | None = None
         self.jackd_log: Path | None = None
+        self.switch_report: dict | None = None
         self._parser = IodelayParser()
         self._lock = threading.Lock()
 
@@ -696,13 +700,29 @@ class JackRig:
             if self.engine.poll() is not None or time.monotonic() > deadline:
                 raise RigError("the test fxengine did not start")
             time.sleep(0.1)
+        self.switch_report = None
         if cfg.switch_to:
+            # Does the engine's own latency figure (the health tile) follow a buffer change made
+            # while its ports stay connected, as they do in normal use? Its output goes on the
+            # card for this; nothing feeds its input yet, so it plays silence.
+            eng_out = f"{TEST_CLIENT}:out_1"
+            self._tool("jack_connect", eng_out, self.playback)
+            time.sleep(0.3)
+            before = self._engine({"cmd": "status"})
             preset = {"format": 1, "name": "Latency test", "buffer_size": cfg.switch_to, "chain": []}
             reply = self._engine({"cmd": "load", "preset": preset})
             if not reply.get("ok") or reply.get("buffer_size") != cfg.switch_to:
                 raise RigError(f"the engine could not switch the buffer to {cfg.switch_to}: "
                                f"{reply.get('error') or reply.get('warning') or reply}")
             time.sleep(1.0)
+            after = self._engine({"cmd": "status"})
+            self.switch_report = {
+                "playback_frames_before_switch": before.get("playback_latency_frames"),
+                "playback_frames_after_switch": after.get("playback_latency_frames"),
+                "system_playback_frames_after_switch":
+                    parse_port_latencies(self._tool("jack_lsp", "-l")).get(self.playback, {}).get("playback"),
+            }
+            self._tool("jack_disconnect", eng_out, self.playback)
 
     def _engine(self, message: dict) -> dict:
         try:
@@ -782,13 +802,13 @@ class JackRig:
             # The engine's own view, which is what the web app's health tile reads.
             eng_in, eng_out = f"{TEST_CLIENT}:in", f"{TEST_CLIENT}:out_1"
             status = {"cmd": "status"}
-            # Playback side: the engine's output on the card (already so in the cable loop).
-            if self.loop != "cable":
-                self._tool("jack_connect", eng_out, self.playback, check=False)
-                time.sleep(0.3)
+            # One side at a time, so there is never a path from the card's input to its
+            # output (a feedback loop with the cable in), and never the tone on the output
+            # when the loop is in software. First take the tone off the engine: it plays silence.
+            self._tool("jack_disconnect", f"{PROBE}:out", eng_in, check=False)
+            self._tool("jack_connect", eng_out, self.playback, check=False)
+            time.sleep(0.3)
             play = self._engine(status)
-            # Capture side: take the engine's output off the card first, then connect the
-            # card's input to the engine, so the cable never closes a feedback loop.
             self._tool("jack_disconnect", eng_out, self.playback, check=False)
             self._tool("jack_connect", self.capture, eng_in, check=False)
             time.sleep(0.3)
@@ -797,6 +817,8 @@ class JackRig:
             out["engine"] = {"capture_frames": cap.get("capture_latency_frames"),
                              "playback_frames": play.get("playback_latency_frames"),
                              "buffer_size": cap.get("buffer_size"), "xruns": cap.get("xruns")}
+            if self.switch_report:
+                out["engine"] |= self.switch_report
         return out
 
     def close_probe(self) -> None:
@@ -954,7 +976,7 @@ class Sweep:
         self.rig = rig
         self.stack = stack
         self.configs = configs
-        self.mode = mode  # "real" | "sandbox" | "sim"
+        self.mode = mode  # "real" | "dry" | "sandbox" | "sim"
         self.cable = rig.loop == "cable"
         self.seconds = seconds
         self.scale = max(1.0, getattr(rig, "speed", 1.0))  # the simulation can run faster than life
@@ -984,6 +1006,7 @@ class Sweep:
             "message": "", "index": 0, "total": len(configs), "current": None, "live": None,
             "started_at": self.header["started_at"], "finished_at": None, "audio_stopped": False,
             "engine_held": False, "error": None, "original": None, "rig_pids": [],
+            "real_stack": stack.real,
         }
 
     # -- progress
@@ -1159,7 +1182,7 @@ class Sweep:
                 log("before: " + self.stack.describe())
                 try:
                     self.stack.stop()
-                    self.set_state(audio_stopped=self.stack.real or self.mode == "sim")
+                    self.set_state(audio_stopped=self.stack.real or self.mode == "sim")  # sim: for the UI
                     self.measure_all()
                 except Cancelled:
                     status = "cancelled"
@@ -1199,7 +1222,7 @@ def finish(out: Path) -> str:
     state = read_json(out / "state.json") or {}
     if not state.get("engine_held"):
         return "Nothing to do: no run left the audio stopped."
-    if state.get("mode") == "real":
+    if state.get("real_stack"):
         stack = Stack(state.get("original"))
         with stack.locked(f"latency-measurement finish (pid {os.getpid()}): starting the audio again"):
             stack.restore_server()
@@ -1217,14 +1240,14 @@ def restore(out: Path) -> str:
         return "Nothing to do: the last run ended by itself."
     if pid_alive(state.get("pid")):
         return f"The run is still going (pid {state['pid']}); cancel it instead."
-    if state.get("mode") == "real":
+    if state.get("real_stack"):
         stack = Stack(state.get("original"))
         with stack.locked(f"latency-measurement restore (pid {os.getpid()}): cleaning up a dead run"):
             for pid in state.get("rig_pids", []):
                 if proc_argv(pid)[:1] and Path(proc_argv(pid)[0]).name in ("jackd", "fxengine", "stdbuf", "jack_iodelay"):
                     _stop_pid(pid, "left-over process")
             stack.stop()  # also clears stray jack_iodelay / test engines
-    held = state.get("mode") == "real"
+    held = bool(state.get("real_stack"))
     state.update(phase="failed", engine_held=held, audio_stopped=held, live=None, current=None,
                  error="The run died before it finished.", finished_at=now_iso(), updated_at=time.time(),
                  message="The run died before it finished. The audio is still stopped in case the "
@@ -1283,6 +1306,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sandbox", action="store_true",
                     help="use a second, dummy JACK server with a software loop; real audio is not touched")
     ap.add_argument("--simulate", action="store_true", help="no JACK at all: made-up numbers")
+    ap.add_argument("--loop", choices=["cable", "software"], default="cable",
+                    help="software: a dry run on the real jackd with the tone looped inside JACK "
+                         "(no cable, nothing plays; only xruns and JACK's own figures are real)")
     ap.add_argument("--sim-speed", type=float, default=1.0, help="simulation speed-up")
     ap.add_argument("--playback", type=int, default=1, help="output channel the cable is on (default 1)")
     ap.add_argument("--capture", type=int, default=1, help="input channel the cable is on (default 1)")
@@ -1325,8 +1351,8 @@ def main(argv: list[str] | None = None) -> int:
         configs = [c for c in configs if c.id in keep]
         if not configs:
             ap.error("--only matched no configuration; see `plans`")
-    mode = "sim" if args.simulate else "sandbox" if args.sandbox else "real"
-    if mode == "real":
+    mode = "sim" if args.simulate else "sandbox" if args.sandbox else "real" if args.loop == "cable" else "dry"
+    if mode in ("real", "dry"):
         if not args.yes:
             print(CHECKLIST)
             return 0
@@ -1360,9 +1386,9 @@ def main(argv: list[str] | None = None) -> int:
         rig: Any = SimRig(speed=args.sim_speed)
         stack: Stack = NullStack(delay=1.0 / args.sim_speed)
     else:
-        rig = JackRig(logs, sandbox=mode == "sandbox", device=args.device,
+        rig = JackRig(logs, sandbox=mode == "sandbox", loop=args.loop, device=args.device,
                       playback=args.playback, capture=args.capture)
-        stack = Stack() if mode == "real" else NullStack()
+        stack = NullStack() if mode == "sandbox" else Stack()
     sweep = Sweep(args.out, rig, stack, configs, mode=mode, seconds=args.seconds, run_id=run_id,
                   plan=args.plan, note=args.note, controls=controls, cable_timeout=args.cable_timeout,
                   unplug_timeout=args.unplug_timeout, lock_wait=args.wait_lock)

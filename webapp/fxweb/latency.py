@@ -6,6 +6,8 @@
     GET    /api/latency/runs/{id}     one run with its records
     DELETE /api/latency/runs/{id}
     POST   /api/latency/run           {"plan": "full"|"quick", "seconds"?: 8}: start a sweep
+                                      ("dry": true = on the real jackd but with the tone looped
+                                      inside JACK: no cable, nothing plays, only xruns are real)
     POST   /api/latency/cancel        stop after the configuration being measured
     POST   /api/latency/skip          "the cable is already out": stop waiting for the unplug
     POST   /api/latency/finish        start the audio again after a run that left it stopped
@@ -240,7 +242,7 @@ class LatencyRunner:
         path = os.environ.get("PYTHONPATH")
         return dict(os.environ, PYTHONPATH=harness + (os.pathsep + path if path else ""), PYTHONUNBUFFERED="1")
 
-    def start(self, plan: str = "full", seconds: float = SECONDS_DEFAULT) -> str:
+    def start(self, plan: str = "full", seconds: float = SECONDS_DEFAULT, dry: bool = False) -> str:
         if plan not in sweep.PLANS:
             raise ValueError(f"unknown plan '{plan}'; choose from {sorted(sweep.PLANS)}")
         if self._busy():
@@ -258,6 +260,8 @@ class LatencyRunner:
             args += ["--simulate", "--sim-speed", f"{self.sim_speed:g}"]
         elif self.mode == "sandbox":
             args += ["--sandbox"]
+        elif dry:
+            args += ["--loop", "software"]
         argv = self._command(*args)
         self.store.root.mkdir(parents=True, exist_ok=True)
         if self.mode == "real" and os.environ.get("INVOCATION_ID") and shutil.which("systemd-run"):
@@ -361,7 +365,7 @@ def add_latency_routes(app: FastAPI, runner: LatencyRunner, health: Callable[[],
             raise HTTPException(422, "'plan' must be a string")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not SECONDS_MIN <= seconds <= SECONDS_MAX:
             raise HTTPException(422, f"'seconds' must be a number from {SECONDS_MIN:g} to {SECONDS_MAX:g}")
-        run_id = await asyncio.to_thread(guard, runner.start, plan, float(seconds))
+        run_id = await asyncio.to_thread(guard, runner.start, plan, float(seconds), body.get("dry") is True)
         return {"run_id": run_id} | runner.progress()
 
     @app.post("/api/latency/cancel")

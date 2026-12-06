@@ -271,7 +271,7 @@ def test_skip_file_means_the_cable_is_out(tmp_path):
 def test_restore_after_a_run_that_died(tmp_path):
     assert sweep.restore(tmp_path).startswith("Nothing to do")
     sweep.write_json(tmp_path / "state.json", {"run_id": "r", "pid": 2 ** 22 + 12345, "mode": "sim",
-                                               "phase": "measuring", "engine_held": False})
+                                               "phase": "measuring", "engine_held": False, "real_stack": False})
     assert "died" in sweep.restore(tmp_path)
     assert sweep.read_json(tmp_path / "state.json")["phase"] == "failed"
 
@@ -478,3 +478,16 @@ def test_no_latency_routes_without_a_runner(client):
 def test_page_is_served(lat_client):
     assert "view-latency" in lat_client.get("/").text
     assert lat_client.get("/latency.js").status_code == 200
+
+
+def test_dry_runs_use_the_real_stack_but_never_count_as_measurements(lat_dir, monkeypatch):
+    seen = {}
+    runner = LatencyRunner(LatencyStore(lat_dir), "real", python=sys.executable)
+    monkeypatch.setattr("fxweb.latency.subprocess.Popen", lambda argv, **kw: seen.update(argv=argv) or None)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    with pytest.raises(Exception, match="did not start"):  # nothing really starts here
+        runner.start("quick", 4, dry=True)
+    assert seen["argv"][-2:] == ["--out", str(lat_dir)] and "--loop" in seen["argv"] and "--simulate" not in seen["argv"]
+    write_run(lat_dir, "dry", "dry", [record(Config(128), 2.67)])
+    cfg = {"rate": 48000, "buffer": 128, "periods": 2, "sync": False, "started_buffer": 128}
+    assert LatencyStore(lat_dir).lookup("real", cfg) is None

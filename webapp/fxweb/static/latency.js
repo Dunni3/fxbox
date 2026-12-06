@@ -172,6 +172,10 @@
         `the other ${ms(rec.extra_ms)} is mostly the converters.`);
     }
     if (rec.engine) parts.push(`The engine itself reports ${rec.engine.capture_frames} + ${rec.engine.playback_frames} samples at buffer ${rec.engine.buffer_size}.`);
+    const after = rec.engine?.playback_frames_after_switch;
+    if (after != null && after !== rec.engine.playback_frames) {
+      parts.push(`Right after the buffer change, with its connections left in place, the engine still reported ${after} samples on the output side: its figure was stale until the ports were reconnected.`);
+    }
     parts.push(rec.xruns ? `${rec.xruns} xrun${rec.xruns > 1 ? "s" : ""} in ${rec.seconds} s.` : `No xruns in ${rec.seconds} s.`);
     if (rec.uncertain) parts.push("jack_iodelay flagged some readings as uncertain.");
     return parts.join(" ");
@@ -265,7 +269,9 @@
     chart.replaceChildren(...chartRows);
     tbody.replaceChildren(...tableRows);
 
-    const kind = run.mode === "sim" ? "Simulated run, made-up numbers. " : run.mode === "sandbox" ? "Rehearsal on a dummy audio server; the numbers mean nothing. " : "";
+    const kind = run.mode === "sim" ? "Simulated run, made-up numbers. "
+      : run.mode === "sandbox" ? "Rehearsal on a dummy audio server; the numbers mean nothing. "
+      : run.mode === "dry" ? "Dry run without a cable: the measured figure means nothing here; the xruns and JACK's own figures are real. " : "";
     const n = (run.records ?? []).filter((r) => r.status === "ok").length;
     const knob = run.controls?.pisound_volume ? ` Pisound volume knob: ${run.controls.pisound_volume}.` : "";
     $("#lat-run-cap").textContent = `${kind}${when(run.started_at)} · ${n} of ${run.configs.length} measured · ${run.seconds} s each` +
