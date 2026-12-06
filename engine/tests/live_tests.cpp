@@ -691,6 +691,39 @@ int benchGuard(int blocks, int frames) {
       sink = sink + l[n - 1];
     }));
   }
+  {
+    // The whole live path with a filter that rings (poles at radius 0.9): first with
+    // steady sound, then with one click every 64 blocks and silence between, so the
+    // filter's memory decays through the denormal range again and again. Without
+    // flush-to-zero the second case would be the slow one.
+    fx::LiveProcessor proc;
+    proc.prepare(kSr, frames);
+    fx::Preset p;
+    p.name = "ringing";
+    p.chain.push_back({"biquad", {{"b0", 0.1f}, {"b1", 0.0f}, {"b2", 0.0f}, {"a1", -1.7f}, {"a2", 0.81f}}});
+    std::atomic<bool> pump{true};
+    std::thread audio([&] {  // setChain() waits for an audio block to make the swap
+      std::vector<float> a(n), b(n);
+      while (pump.load()) {
+        proc.process(quietL[0].data(), a.data(), b.data(), frames);
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+      }
+    });
+    const bool swapped = proc.setChain(fx::buildChain(p));
+    pump.store(false);
+    audio.join();
+    if (!swapped) return 1;
+    report("LiveProcessor, ringing biquad, steady sound", timeBlocks(blocks, [&](int i) {
+      proc.process(quietL[i % kVariants].data(), l.data(), r.data(), frames);
+      sink = sink + l[n - 1];
+    }));
+    std::vector<float> click(n, 0.0f), silence(n, 0.0f);
+    click[0] = 0.5f;
+    report("LiveProcessor, ringing biquad, into silence", timeBlocks(blocks, [&](int i) {
+      proc.process((i % 64 == 0 ? click : silence).data(), l.data(), r.data(), frames);
+      sink = sink + l[n - 1];
+    }));
+  }
   return 0;
 }
 
