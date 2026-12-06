@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Biquad: Five Numbers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: one reading column; each idea is followed by a "bench" panel holding a live instrument. Poles = vermilion ×, zeros = blue ○ (standard pole-zero plot marks). */
+  --bg:#edf0f3;
+  --panel:#fbfcfd;
+  --ink:#14212f;
+  --muted:#5a6878;
+  --pole:#c9400f;
+  --zero:#1b5fc0;
+  --rule:rgba(20,33,47,.14);
+  --display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e141b; --panel:#151e28; --ink:#e4e9ef; --muted:#97a4b3; --pole:#ff8052; --zero:#6aa9ff; --rule:rgba(228,233,239,.15);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e141b; --panel:#151e28; --ink:#e4e9ef; --muted:#97a4b3; --pole:#ff8052; --zero:#6aa9ff; --rule:rgba(228,233,239,.15);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:17.5px;line-height:1.6}
+main{max-width:700px;margin:0 auto;padding:0 18px 80px}
+header{max-width:700px;margin:0 auto;padding:36px 18px 8px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.15;margin:0}
+h1{font-size:2.05rem;font-weight:800;letter-spacing:-.01em}
+.deck{color:var(--muted);margin:12px 0 0;max-width:62ch}
+h2{font-size:1.45rem;font-weight:800;margin:0 0 10px}
+h2 .num{font-family:var(--mono);font-weight:600;font-size:.8rem;color:var(--pole);display:block;margin-bottom:6px;letter-spacing:.04em}
+h3{font-size:1.08rem;font-weight:700;margin:22px 0 8px}
+p{margin:0 0 14px;max-width:65ch}
+section{padding:34px 0 8px;border-top:1px solid var(--rule);scroll-margin-top:56px}
+section:first-of-type{border-top:0}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule)}
+nav.toc .in{max-width:700px;margin:0 auto;display:flex;gap:6px;overflow-x:auto;padding:9px 18px;scrollbar-width:none}
+nav.toc .in::-webkit-scrollbar{display:none}
+nav.toc a{flex:none;font-family:var(--display);font-weight:500;font-size:.82rem;color:var(--ink);text-decoration:none;border:1px solid var(--rule);border-radius:999px;padding:5px 11px;background:var(--panel)}
+nav.toc a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--zero);outline-offset:2px}
+.eq{font-family:var(--body);font-size:1.06rem;background:var(--panel);border:1px solid var(--rule);border-left:3px solid var(--ink);border-radius:6px;padding:10px 14px;margin:4px 0 16px;overflow-x:auto;white-space:nowrap;line-height:1.9}
+.eq i,p i,li i{font-style:italic}
+.eq .c{color:var(--muted);font-family:var(--mono);font-size:.78rem;margin-left:10px}
+.frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;line-height:1.4}
+.frac>span{padding:0 8px}
+.frac>span:first-child{border-bottom:1px solid currentColor}
+.hl-p{color:var(--pole);font-weight:600}
+.hl-z{color:var(--zero);font-weight:600}
+ul,ol{margin:0 0 14px;padding-left:1.25em;max-width:62ch}
+li{margin:0 0 6px}
+.bench{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:14px;margin:6px 0 22px;display:grid;gap:12px}
+.bench .tag{font-family:var(--mono);font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+canvas{display:block;width:100%;border-radius:6px}
+canvas.drag{touch-action:none;cursor:pointer}
+.ctrl{display:grid;grid-template-columns:4.6em 1fr 6.2em;gap:10px;align-items:center;font-family:var(--mono);font-size:.82rem}
+.ctrl label{color:var(--muted)}
+.ctrl output{text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:30px;accent-color:var(--pole);margin:0}
+.read{font-family:var(--mono);font-size:.8rem;line-height:1.55;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.read .m{color:var(--muted)}
+.status{font-family:var(--display);font-size:.86rem;font-weight:500;padding:7px 11px;border-radius:8px;border:1px solid var(--rule)}
+.status.ok{border-left:4px solid var(--zero)}
+.status.bad{border-left:4px solid var(--pole);color:var(--pole)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{font-family:var(--display);font-weight:500;font-size:.85rem;color:var(--ink);background:transparent;border:1px solid var(--ink);border-radius:999px;padding:7px 13px;cursor:pointer}
+select{border-radius:8px;padding:6px 10px;background:var(--panel)}
+button.on{background:var(--ink);color:var(--bg)}
+button.ghost{border-color:var(--rule)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
+.legend span::before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:currentColor}
+.legend .in{color:var(--muted)}
+.legend .out{color:var(--pole)}
+.note{font-size:.95rem;color:var(--muted);border-left:3px solid var(--rule);padding-left:12px}
+pre{font-family:var(--mono);font-size:.78rem;line-height:1.55;background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:4px 0 16px}
+code{font-family:var(--mono);font-size:.86em}
+table{border-collapse:collapse;width:100%;font-size:.95rem;margin:4px 0 16px}
+td,th{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--rule)}
+th{font-family:var(--display);font-weight:700;font-size:.85rem}
+td:first-child{font-family:var(--mono);font-size:.82rem;white-space:nowrap;padding-right:12px}
+.sub{font-family:var(--mono);font-size:.74rem;color:var(--muted)}
+@media (max-width:420px){ body{font-size:16.5px} h1{font-size:1.75rem} .ctrl{grid-template-columns:3.9em 1fr 5.6em} }
+@media (prefers-reduced-motion: reduce){ *{scroll-behavior:auto} }
+main a{color:var(--zero)}
+.tbl{overflow-x:auto}
+table.mono{width:auto;min-width:60%}
+table.mono td,table.mono th{font-family:var(--mono);font-size:.78rem;text-align:right;white-space:nowrap;padding:5px 12px 5px 0;font-weight:400}
+table.mono th{color:var(--muted)}
+table.mono td.y{color:var(--pole);font-weight:600}
+.ctrl.wide{grid-template-columns:6.6em 1fr 6.6em}
+button:disabled,input:disabled{opacity:.35;cursor:default}
+.legend .c-p{color:var(--pole)} .legend .c-z{color:var(--zero)} .legend .c-m{color:var(--muted)}
+.next{font-family:var(--display);font-weight:500;border:1px solid var(--rule);border-radius:10px;padding:12px 14px;background:var(--panel)}
+@media (max-width:420px){ table.mono td,table.mono th{padding-right:7px;font-size:.7rem} }
+</style>
+</head>
+<body>
+<header>
+  <h1>The biquad: five numbers</h1>
+  <p class="deck">Most of the filters in the box are the same short loop with five numbers in it. This page takes that loop apart: what remembering two inputs is good for, what remembering two outputs is good for, which numbers are safe, and what the engine does when the numbers change while you are playing.</p>
+</header>
+<nav class="toc" aria-label="Sections"><div class="in">
+  <a href="#loop">1 The loop</a><a href="#inputs">2 Two old inputs</a><a href="#outputs">3 Two old outputs</a><a href="#stable">4 Stability</a><a href="#five">5 All five</a><a href="#engine">6 In the engine</a><a href="#cheat">Cheat sheet</a>
+</div></nav>
+<main>
+
+<section id="loop">
+  <h2><span class="num">01</span>The loop</h2>
+  <p>Digital audio is a list of numbers called <b>samples</b>, 48,000 of them per second in this project. Each one records the height of the sound wave at one instant. A <b>filter</b> is a rule that computes each output sample from recent samples. Write <i>x</i>[<i>n</i>] for input sample number <i>n</i> and <i>y</i>[<i>n</i>] for output sample number <i>n</i>, so <i>x</i>[<i>n</i>−1] is the input one sample earlier.</p>
+  <p>The <b>biquad</b> is the rule that looks back exactly two samples, at both the input and its own output:</p>
+  <div class="eq"><i>y</i>[<i>n</i>] = <span class="hl-z"><i>b</i><sub>0</sub></span>·<i>x</i>[<i>n</i>] + <span class="hl-z"><i>b</i><sub>1</sub></span>·<i>x</i>[<i>n</i>−1] + <span class="hl-z"><i>b</i><sub>2</sub></span>·<i>x</i>[<i>n</i>−2] − <span class="hl-p"><i>a</i><sub>1</sub></span>·<i>y</i>[<i>n</i>−1] − <span class="hl-p"><i>a</i><sub>2</sub></span>·<i>y</i>[<i>n</i>−2]</div>
+  <p>The five multipliers <span class="hl-z"><i>b</i><sub>0</sub>, <i>b</i><sub>1</sub>, <i>b</i><sub>2</sub></span>, <span class="hl-p"><i>a</i><sub>1</sub>, <i>a</i><sub>2</sub></span> are its <b>coefficients</b>. They are the only thing that differs between a bass cut, a treble boost and a feedback notch. In code the rule is one line, plus four lines that shuffle the memory along for the next sample:</p>
+<pre>y  = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2;
+x2 = x1;  x1 = x;     // the two most recent inputs
+y2 = y1;  y1 = y;     // the two most recent outputs</pre>
+  <p>So a biquad remembers four numbers between samples (<code>x1</code>, <code>x2</code>, <code>y1</code>, <code>y2</code>) and does five multiplications per sample. On the Pi that costs about 1.2 millionths of a second for a block of 128 stereo samples, against a budget of 2,667.</p>
+  <p>Set <i>b</i><sub>0</sub> = 1 and the other four to 0 and the rule reads <i>y</i>[<i>n</i>] = <i>x</i>[<i>n</i>]: the sound passes through unchanged. That is where the <code>biquad</code> effect starts.</p>
+  <p class="note">Sign convention. This page, the engine and most references (the Audio EQ Cookbook, SciPy, the Web Audio API) <i>subtract</i> the feedback terms. The page <a href="filters-and-frequencies.html">How filters shape frequencies</a> adds them, because that makes its derivation shorter. It is the same filter with <i>a</i><sub>1</sub> and <i>a</i><sub>2</sub> negated. When you copy numbers from anywhere, check which sign the source uses.</p>
+
+  <div class="bench">
+    <div class="tag">Bench 1 · the loop, one sample per row</div>
+    <div class="row">
+      <label class="sub" for="t1f">numbers</label>
+      <select id="t1f">
+        <option value="pass">Pass-through (1, 0, 0 · 0, 0)</option>
+        <option value="avg">Average of three inputs</option>
+        <option value="decay" selected>Keep 90 % of the last output</option>
+        <option value="ring">Two old outputs: a ring</option>
+        <option value="lp">A real low-pass (5 kHz)</option>
+      </select>
+      <label class="sub" for="t1x">input</label>
+      <select id="t1x"><option value="click">one click: 1, 0, 0, …</option><option value="step">switched on: 1, 1, 1, …</option></select>
+    </div>
+    <div class="read" id="t1c"></div>
+    <div class="tbl"><table class="mono" id="t1t"></table></div>
+    <div class="sub">Each row's <i>y</i>[<i>n</i>] moves into the <i>y</i>[<i>n</i>−1] column of the next row, and then into <i>y</i>[<i>n</i>−2]. The inputs shuffle along the same way.</div>
+  </div>
+  <p>With the click input, the <i>y</i> column is the filter's <b>impulse response</b>: what one click turns into. Everything a filter does to any sound is that response, repeated for every sample of the sound and added up. The next two sections look at what the two halves of the rule contribute to it.</p>
+</section>
+
+<section id="inputs">
+  <h2><span class="num">02</span>What the two previous inputs do</h2>
+  <p>Switch the feedback off (<i>a</i><sub>1</sub> = <i>a</i><sub>2</sub> = 0). The output is then a weighted sum of the three most recent inputs, and nothing else:</p>
+  <div class="eq"><i>y</i>[<i>n</i>] = <span class="hl-z"><i>b</i><sub>0</sub></span>·<i>x</i>[<i>n</i>] + <span class="hl-z"><i>b</i><sub>1</sub></span>·<i>x</i>[<i>n</i>−1] + <span class="hl-z"><i>b</i><sub>2</sub></span>·<i>x</i>[<i>n</i>−2]</div>
+  <p>A click comes out as <i>b</i><sub>0</sub>, <i>b</i><sub>1</sub>, <i>b</i><sub>2</sub> and then silence. Three samples last 0.06 milliseconds, so this half of the filter has almost no memory. What it can do is <b>cancel</b>. Two cases are easy to see:</p>
+  <ul>
+    <li><b>A very low note</b> barely changes over three samples, so the three inputs are nearly equal and the output is nearly (<i>b</i><sub>0</sub> + <i>b</i><sub>1</sub> + <i>b</i><sub>2</sub>) times the input. If the three weights add up to zero, the bottom of the spectrum is removed.</li>
+    <li><b>The highest possible frequency</b>, 24,000 Hz, flips sign every sample: +1, −1, +1. The output is (<i>b</i><sub>0</sub> − <i>b</i><sub>1</sub> + <i>b</i><sub>2</sub>) times the input. If that is zero, the very top is removed.</li>
+  </ul>
+  <p>In between, the weights can cancel any single frequency you choose. A sine wave has a useful property: any three samples in a row satisfy <i>x</i>[<i>n</i>] + <i>x</i>[<i>n</i>−2] = 2·cos(ω)·<i>x</i>[<i>n</i>−1], where ω is the angle the sine advances per sample (360° × frequency ÷ 48,000). So the weights</p>
+  <div class="eq"><span class="hl-z"><i>b</i><sub>0</sub></span> = 1 &nbsp;&nbsp; <span class="hl-z"><i>b</i><sub>1</sub></span> = −2·cos(ω) &nbsp;&nbsp; <span class="hl-z"><i>b</i><sub>2</sub></span> = 1</div>
+  <p>give exactly zero for that one frequency, whatever its loudness. These are the <i>b</i>’s of every notch filter. The catch shows in the bench: with no feedback, removing 1 kHz this way also crushes the bass and leaves the treble far too loud. The inputs can place a cut, but they cannot keep it narrow.</p>
+
+  <div class="bench">
+    <div class="tag">Bench 2 · three weights on the input, no feedback</div>
+    <div class="row" id="w2p">
+      <button class="ghost" data-b="1,0,0">Pass-through</button>
+      <button class="ghost" data-b="0.3333,0.3333,0.3333">Average</button>
+      <button class="ghost" data-b="1,-1,0">Difference</button>
+      <button class="ghost" data-b="1,0,1">Cancel 12 kHz</button>
+      <button class="ghost" data-b="1,-1.983,1">Cancel 1 kHz</button>
+    </div>
+    <div class="ctrl"><label for="w2b0">b0</label><input id="w2b0" type="range" min="-2" max="2" step="0.001" value="0.3333"><output id="w2b0v"></output></div>
+    <div class="ctrl"><label for="w2b1">b1</label><input id="w2b1" type="range" min="-2" max="2" step="0.001" value="0.3333"><output id="w2b1v"></output></div>
+    <div class="ctrl"><label for="w2b2">b2</label><input id="w2b2" type="range" min="-2" max="2" step="0.001" value="0.3333"><output id="w2b2v"></output></div>
+    <div class="tag">What one click turns into</div>
+    <canvas id="w2i" aria-label="Impulse response: the three weights"></canvas>
+    <div class="tag">Gain at each frequency</div>
+    <canvas id="w2m" aria-label="Frequency response of the three input weights"></canvas>
+    <div class="read" id="w2r"></div>
+  </div>
+  <p>How to read the lower plot: left is bass, right is treble, and the height is how much louder or quieter that frequency comes out, in <b>decibels</b> (dB). 0 dB is unchanged, +6 dB is about twice the amplitude, −6 dB about half, −60 dB a thousandth.</p>
+</section>
+
+<section id="outputs">
+  <h2><span class="num">03</span>What the two previous outputs do</h2>
+  <p>Now the other half. Leave the input alone (<i>b</i><sub>0</sub> = 1, <i>b</i><sub>1</sub> = <i>b</i><sub>2</sub> = 0) and feed the output back:</p>
+  <div class="eq"><i>y</i>[<i>n</i>] = <i>x</i>[<i>n</i>] − <span class="hl-p"><i>a</i><sub>1</sub></span>·<i>y</i>[<i>n</i>−1] − <span class="hl-p"><i>a</i><sub>2</sub></span>·<i>y</i>[<i>n</i>−2]</div>
+  <p>Feedback is memory. A click goes in once, but the output keeps feeding itself, so the response can last thousands of samples from two stored numbers.</p>
+  <h3>One previous output: a decay</h3>
+  <p>With only <i>a</i><sub>1</sub>, each output is the input plus a fixed fraction of the last output. With <i>a</i><sub>1</sub> = −0.9 every sample keeps 90 % of the one before, and a click fades out smoothly: 1, 0.9, 0.81, 0.73, … A smooth fade smears fast wiggles together and leaves slow ones alone, so the treble drops. That is the tone-knob filter (<code>onepole_lowpass</code> in the box). The only thing one old output can do is decay, faster or slower.</p>
+  <h3>Two previous outputs: a swing</h3>
+  <p>With <i>a</i><sub>2</sub> as well, the rule can compare the last two outputs, and the difference between them is how fast the output is moving. Now the filter can behave like a weight on a spring: pushed once, it overshoots, comes back, and overshoots again. It <b>rings</b> at a frequency of its own, and the ring dies away at a rate of its own. Those two properties are exactly what the two numbers set:</p>
+  <div class="eq"><span class="hl-p"><i>a</i><sub>2</sub></span> = <i>r</i><sup>2</sup> &nbsp;&nbsp;&nbsp; <span class="hl-p"><i>a</i><sub>1</sub></span> = −2·<i>r</i>·cos(θ)</div>
+  <ul>
+    <li><b><i>r</i></b> is what the ring is multiplied by each sample. At <i>r</i> = 0.999 it lasts about 6,900 samples (144 ms) before falling to a thousandth. At <i>r</i> = 0.9 it is gone in 66 samples.</li>
+    <li><b>θ</b> is the angle the ring advances per sample, so the ring frequency is θ ÷ 360° × 48,000 Hz.</li>
+  </ul>
+  <p>A filter that rings at some frequency is loud at that frequency: an input at the same pitch keeps pushing the swing in step, and the pushes add up. So the feedback half is where peaks, resonances and sharp corners come from. A long ring and a tall, narrow peak are the same thing seen two ways.</p>
+  <p>The ring only happens when <i>a</i><sub>1</sub><sup>2</sup> &lt; 4·<i>a</i><sub>2</sub>. Otherwise the two outputs act as two separate plain decays and nothing swings. (On the pole–zero map of the <a href="filters-and-frequencies.html#poles">other page</a>, <i>r</i> and θ are the distance and angle of the pole pair.)</p>
+
+  <div class="bench">
+    <div class="tag">Bench 3 · two weights on the output, input untouched</div>
+    <div class="ctrl"><label for="w3a1">a1</label><input id="w3a1" type="range" min="-2" max="2" step="0.001" value="-1.8"><output id="w3a1v"></output></div>
+    <div class="ctrl"><label for="w3a2">a2</label><input id="w3a2" type="range" min="-1" max="1" step="0.001" value="0.9"><output id="w3a2v"></output></div>
+    <div class="tag">What one click turns into (first 2 ms)</div>
+    <canvas id="w3i" aria-label="Impulse response of the feedback half"></canvas>
+    <div class="tag">Gain at each frequency</div>
+    <canvas id="w3m" aria-label="Frequency response of the feedback half"></canvas>
+    <div class="read" id="w3r"></div>
+    <div class="status ok" id="w3s"></div>
+  </div>
+  <p>Try <i>a</i><sub>2</sub> = 0 and move <i>a</i><sub>1</sub> from −0.9 to +0.9: a plain decay becomes one that flips sign every sample, and the peak moves from the bass end to the treble end. Then raise <i>a</i><sub>2</sub> toward 1 and watch the ring get longer and the peak taller.</p>
+</section>
+
+<section id="stable">
+  <h2><span class="num">04</span>Stability: which pairs are safe</h2>
+  <p>Push <i>a</i><sub>2</sub> past 1 in the bench above and the response grows instead of fading. Each swing is bigger than the last. A filter like that is <b>unstable</b>: one click, or the faint hiss of the electronics, turns into a tone that gets louder without limit. Stability depends only on the two feedback numbers. The <i>b</i>’s cannot cause it and cannot fix it.</p>
+  <p>The safe pairs are exactly those where</p>
+  <div class="eq">|<span class="hl-p"><i>a</i><sub>2</sub></span>| &lt; 1 &nbsp;&nbsp; and &nbsp;&nbsp; |<span class="hl-p"><i>a</i><sub>1</sub></span>| &lt; 1 + <span class="hl-p"><i>a</i><sub>2</sub></span></div>
+  <p>Draw <i>a</i><sub>1</sub> across and <i>a</i><sub>2</sub> up, and those two conditions fence off a triangle with corners at (−2, 1), (2, 1) and (0, −1). Inside it every filter settles. Outside it none does.</p>
+
+  <div class="bench">
+    <div class="tag">Bench 4 · the stability triangle</div>
+    <div class="row" id="w4p">
+      <button class="ghost" data-spot="decay">Plain decay</button>
+      <button class="ghost" data-spot="a440">Ring at 440 Hz</button>
+      <button class="ghost" data-spot="long">Long ring, 2 kHz</button>
+      <button class="ghost" data-spot="top">On the top edge</button>
+    </div>
+    <canvas id="w4t" class="drag" aria-label="The stability triangle with a draggable point for a1 and a2"></canvas>
+    <div class="row"><span class="sub">Drag the dot. Shaded = rings. The thin track is where every cookbook filter with Q 0.7 sits, from 20 Hz to 20 kHz.</span><button id="w4z" class="ghost" aria-pressed="false">Zoom to the corner</button></div>
+    <div class="read" id="w4r"></div>
+    <div class="status ok" id="w4s"></div>
+    <div class="tag">What one click turns into (first 10 ms)</div>
+    <canvas id="w4i" aria-label="Impulse response at the chosen a1 and a2"></canvas>
+    <div class="row">
+      <button id="w4l" aria-pressed="false">Listen</button>
+      <label class="sub" for="w4src">source</label>
+      <select id="w4src"><option value="click">Clicks</option><option value="pluck">Plucked strings</option><option value="noise">Noise</option></select>
+    </div>
+    <div class="sub audionote">Starts quiet. Clicks let you hear the ring by itself. The page turns the level down so the peak stays at 0 dB, and mutes an unstable filter.</div>
+  </div>
+
+  <h3>Reading the triangle</h3>
+  <ul>
+    <li><b>The shaded bowl</b> is where <i>a</i><sub>1</sub><sup>2</sup> &lt; 4·<i>a</i><sub>2</sub>: the filter rings. Height is the length of the ring, because <i>a</i><sub>2</sub> = <i>r</i><sup>2</sup>. Left to right is the ring frequency, from 0 Hz at the left to 24 kHz at the right.</li>
+    <li><b>The top edge</b>, <i>a</i><sub>2</sub> = 1, is a ring that never dies: an oscillator. Just below it are the sharp, resonant filters.</li>
+    <li><b>The left edge</b> is where slow drifts stop dying away, and the <b>right edge</b> the same for the 24 kHz flip-flop.</li>
+    <li><b>Below the bowl</b> nothing rings. The one-pole filters live on the line <i>a</i><sub>2</sub> = 0.</li>
+  </ul>
+  <h3>Guitar filters live in one corner</h3>
+  <p>Press <b>Zoom to the corner</b>. A filter working at 100 Hz advances only 0.75° per sample, so its pair sits almost at the top-left corner, (−2, 1). Follow the thin track: everything below 1 kHz, which is most of what a guitar needs, is squeezed into the last few hundredths before the corner. Two things follow, and section 6 deals with both.</p>
+  <ul>
+    <li>The pair must be stored very precisely. For a 20 Hz filter the whole design sits 0.000007 from the left edge.</li>
+    <li>Near a corner, the edge is close in almost every direction. A pair of numbers that is slightly wrong, or half updated, can land outside.</li>
+  </ul>
+</section>
+
+<section id="five">
+  <h2><span class="num">05</span>All five together</h2>
+  <p>A real filter uses both halves, and they divide the work:</p>
+  <ul>
+    <li>The <span class="hl-p">feedback pair</span> chooses a frequency and a ring length. That places the action: where the corner or the peak is, and how sharp.</li>
+    <li>The <span class="hl-z">three input weights</span> choose which side survives. They cancel the bass, or the treble, or one frequency, or nothing, and set the overall level.</li>
+  </ul>
+  <p>The bench shows this directly. Pick <b>Low-pass</b>, then switch to <b>High-pass</b>, <b>Band-pass</b>, <b>Notch</b> and <b>All-pass</b> without touching the sliders, and watch the readout: <i>a</i><sub>1</sub> and <i>a</i><sub>2</sub> do not move. Five different filters share one feedback pair and differ only in their <i>b</i>’s. For the notch, the <i>b</i>’s are the cancelling weights from section 2, and the feedback fills the response back in everywhere except right at the cancelled frequency. That is what keeps the cut narrow.</p>
+  <p>Nobody chooses the five numbers by hand. A <b>recipe</b> turns musical settings (a frequency, a sharpness called <b>Q</b>, a boost or cut in dB) into the five numbers. The box uses the recipes from Robert Bristow-Johnson’s <i>Audio EQ Cookbook</i>; the page on <a href="filter-types.html">filter types</a> goes through them one by one.</p>
+
+  <div class="bench">
+    <div class="tag">Bench 5 · settings in, five numbers out</div>
+    <div class="row">
+      <label class="sub" for="w5f">recipe</label>
+      <select id="w5f">
+        <option value="lowpass">Low-pass</option><option value="highpass">High-pass</option><option value="bandpass">Band-pass</option><option value="notch">Notch</option><option value="allpass">All-pass</option><option value="peak" selected>Peak (bell)</option><option value="lowshelf">Low shelf</option><option value="highshelf">High shelf</option>
+      </select>
+    </div>
+    <div class="ctrl"><label for="w5hz">freq</label><input id="w5hz" type="range" min="0" max="1000" step="1" value="566"><output id="w5hzv"></output></div>
+    <div class="ctrl"><label for="w5q">Q</label><input id="w5q" type="range" min="0" max="1000" step="1" value="404"><output id="w5qv"></output></div>
+    <div class="ctrl"><label for="w5g">gain</label><input id="w5g" type="range" min="-24" max="24" step="0.5" value="6"><output id="w5gv"></output></div>
+    <canvas id="w5m" aria-label="Frequency response of the designed biquad"></canvas>
+    <div class="read" id="w5r"></div>
+    <div class="tag">The same filter as a preset for the raw <code>biquad</code> effect</div>
+    <pre id="w5j"></pre>
+    <div class="row">
+      <button id="w5l" aria-pressed="false">Listen</button>
+      <label class="sub" for="w5src">source</label>
+      <select id="w5src"><option value="pluck">Plucked strings</option><option value="buzz">Buzz (A string, 110 Hz)</option><option value="noise">Noise</option></select>
+    </div>
+    <div class="sub audionote">Starts quiet. Headphones help. The audio runs the five-number loop from section 1, one sample at a time.</div>
+  </div>
+  <p>With a boost or cut (the peak and the two shelves), the gain setting enters the feedback pair as well, so <i>a</i><sub>1</sub> and <i>a</i><sub>2</sub> do move with it. A tidy fact about the peak: a cut of 6 dB uses exactly the numbers of a 6 dB boost with the <i>b</i>’s and <i>a</i>’s swapped, so one undoes the other perfectly.</p>
+</section>
+
+<section id="engine">
+  <h2><span class="num">06</span>What the engine does around the loop</h2>
+  <p>The one-line rule is all there is to a biquad on paper. Running it live, with sliders that move while a guitar is playing, takes four more decisions. Each one is in <code>engine/include/fx/biquad.h</code> or <code>engine/effects/biquad.cpp</code>, and each has a test.</p>
+
+  <h3>1. A change of numbers is a glide, not a jump</h3>
+  <p>If the five numbers changed instantly, the output would jump with them, and a jump is a click. So every change is spread over 20 milliseconds. The question is what to glide.</p>
+  <p>The obvious answer, sliding each of the five numbers in a straight line from old to new, has a flaw you can see in the triangle. The triangle has no dents, so a straight line between two safe pairs is always safe. But the filters a guitar uses hug one corner, and the straight line between two of them passes closer to the top edge than either end does, through filters that ring. For a moment the box would be a resonant filter that nobody asked for.</p>
+  <p>The engine glides the <i>settings</i> instead. Frequency and Q move in equal ratios, gain in equal dB steps, and the recipe is run again every 32 samples (0.7 ms) along the way, with a straight line only between those close neighbours. Every filter on the route is one of the family.</p>
+
+  <div class="bench">
+    <div class="tag">Bench 6 · two routes from one low-pass to another</div>
+    <div class="ctrl"><label for="w6a">from</label><input id="w6a" type="range" min="0" max="1000" step="1" value="233"><output id="w6av"></output></div>
+    <div class="ctrl"><label for="w6b">to</label><input id="w6b" type="range" min="0" max="1000" step="1" value="867"><output id="w6bv"></output></div>
+    <canvas id="w6t" aria-label="Two paths across the stability triangle"></canvas>
+    <div class="legend"><span class="c-p">straight line between the numbers</span><span class="c-z">settings glided, recipe re-run</span></div>
+    <div class="tag">Loudest gain of the filter you pass through, along the way</div>
+    <canvas id="w6g" aria-label="Peak gain of the in-between filters along each route"></canvas>
+    <div class="read" id="w6r"></div>
+  </div>
+  <p>The raw <code>biquad</code> effect only has the five numbers, so the straight line is all it can do. It is fine for small moves. For big jumps while playing, use the family effects (<code>lowpass</code>, <code>peak</code>, …), which know the settings behind the numbers.</p>
+
+  <h3>2. Five numbers do not arrive together</h3>
+  <p>The web app sets the five parameters one after another, and the audio loop may read them in between. A set that is half old and half new is a different filter, and near the corner it is often outside the triangle. <span id="e2"></span></p>
+  <p>So the <code>biquad</code> effect does not act on a change at once. It adopts a new set only when it reads the same five numbers in two blocks in a row, which a half-finished update never does. If the numbers keep changing for two blocks, it takes the latest set anyway, so a slider held in motion still moves the sound. The cost is a delay of one or two blocks (3 to 5 ms at 128 samples), far below what you can hear when turning a knob.</p>
+
+  <h3>3. A safety net under the feedback</h3>
+  <p>The raw effect lets you type any pair, including one outside the triangle. The engine does not refuse it, since hearing what instability sounds like is part of the lesson. It limits the damage instead. The remembered outputs are kept within ±64 (64 times full scale), so an unstable filter becomes a loud, steady tone and not a number that grows until it overflows. If the memory ever holds something that is not a number, it is cleared. The moment a stable set is back, the filter settles within its normal ring time.</p>
+  <p class="note">Loud is still loud: an unstable filter into the amp is unpleasant. Try it with the amp volume low.</p>
+
+  <h3>4. Precision near the corner</h3>
+  <p>Inside the loop the engine uses 64-bit numbers, which are accurate to about 16 digits. Parameters, though, travel as 32-bit floats, which carry about 7 digits. Near <i>a</i><sub>1</sub> = −2 a 32-bit float moves in steps of 0.00000012. <span id="e4"></span> The family effects compute their numbers in 64-bit from the settings and are not affected. The raw <code>biquad</code> effect is, because its numbers <i>are</i> the parameters. Measured in the tests, at 48 kHz:</p>
+  <table>
+    <thead><tr><th scope="col">Filter typed into the raw effect</th><th scope="col">Error from 32-bit rounding</th></tr></thead>
+    <tbody>
+      <tr><td>82 Hz and up, Q ≤ 10</td><td>At most 0.05 dB. Inaudible.</td></tr>
+      <tr><td>82 Hz, Q 30</td><td>0.15 dB.</td></tr>
+      <tr><td>50 Hz peak, Q 10</td><td>Under 0.1 dB.</td></tr>
+      <tr><td>20 Hz peak, Q 30</td><td>2.2 dB. The peak is visibly the wrong height.</td></tr>
+      <tr><td>50 Hz notch, Q 30</td><td>The cut is 32 dB deep where the exact filter reaches 196 dB.</td></tr>
+    </tbody>
+  </table>
+  <p>None of the rounded filters became unstable. The practical rule: the raw effect is exact enough for anything in the guitar’s range, and for a mains-hum notch use the <code>notch</code> effect.</p>
+  <p>One more precision matter is handled for every effect: when the sound stops, the ring decays toward numbers so small that some processors slow down on them. The engine switches the processor to treat those as zero, and the profiler confirms silence costs the same as a strum.</p>
+</section>
+
+<section id="cheat">
+  <h2>Cheat sheet</h2>
+  <table>
+    <thead><tr><th scope="col">Number</th><th scope="col">What it does</th></tr></thead>
+    <tbody>
+      <tr><td>b0, b1, b2</td><td>Weights on the input now, one sample ago, two samples ago. They cancel: the bass, the treble or one chosen frequency. They cannot make the filter unstable.</td></tr>
+      <tr><td>a1, a2</td><td>Weights on the output one and two samples ago, subtracted. They ring: they place a peak or corner and set how sharp it is.</td></tr>
+      <tr><td>a2 = r²</td><td>How long the ring lasts. Must stay below 1.</td></tr>
+      <tr><td>a1 = −2·r·cos θ</td><td>With a2, the ring frequency: θ ÷ 360° × 48,000 Hz.</td></tr>
+      <tr><td>b0 + b1 + b2</td><td>Divided by (1 + a1 + a2): the gain at the very bottom (0 Hz).</td></tr>
+      <tr><td>b0 − b1 + b2</td><td>Divided by (1 − a1 + a2): the gain at the very top (24 kHz).</td></tr>
+      <tr><td>1, 0, 0 · 0, 0</td><td>Pass-through.</td></tr>
+      <tr><td>safe when</td><td>|a2| &lt; 1 and |a1| &lt; 1 + a2.</td></tr>
+    </tbody>
+  </table>
+  <h3>Trying it on the box</h3>
+<pre># print the five numbers a recipe produces, and the response they give
+build/fxrender --response --effect peak --param freq_hz=1000 --param q=1 --param gain_db=6
+
+# check a set of raw numbers before using it
+build/fxrender --response --effect biquad --param b0=1 --param a1=-1.8 --param a2=0.9</pre>
+  <h3>Glossary</h3>
+  <table>
+    <thead><tr><th scope="col">Term</th><th scope="col">Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>sample</td><td>One number of a digital signal. Here, 48,000 per second.</td></tr>
+      <tr><td>coefficient</td><td>One of the five fixed multipliers in the rule.</td></tr>
+      <tr><td>impulse response</td><td>What the filter turns a single click into.</td></tr>
+      <tr><td>feedforward</td><td>The <i>b</i> half: uses inputs only.</td></tr>
+      <tr><td>feedback</td><td>The <i>a</i> half: uses the filter’s own earlier outputs.</td></tr>
+      <tr><td>ring</td><td>An oscillation that continues after the input stops.</td></tr>
+      <tr><td>resonance</td><td>A tall, narrow peak in the response. The same thing as a long ring.</td></tr>
+      <tr><td>Q</td><td>Sharpness. Higher Q is a narrower peak and a longer ring.</td></tr>
+      <tr><td>stable</td><td>The response to a click dies away.</td></tr>
+      <tr><td>decibel (dB)</td><td>20 × log₁₀(gain). +6 dB ≈ double, −6 dB ≈ half.</td></tr>
+      <tr><td>block</td><td>The batch of samples the engine processes at a time: 128 by default (2.7 ms).</td></tr>
+    </tbody>
+  </table>
+  <p class="next">Next: <a href="filter-types.html">the filter types in the box</a>: what each family does to an acoustic guitar, and the filters that are not a biquad at all.</p>
+</section>
+</main>
+
+<script>
+(function(){
+"use strict";
+/* fxlib:start  The engine's recipes, ported from engine/include/fx/filter_design.h with the same names. harness/check_explainers.js compares this block with `fxrender --response`. */
+var FS = 48000, TAU = Math.PI * 2;
+function norm(b0, b1, b2, a0, a1, a2){ return {b0: b0/a0, b1: b1/a0, b2: b2/a0, a1: a1/a0, a2: a2/a0}; }
+function rbj(f, q){ var w = TAU * f / FS; return {c: Math.cos(w), al: Math.sin(w) / (2*q)}; }
+var design = {
+  lowpass: function(f, q){ var r = rbj(f, q); return norm((1 - r.c)/2, 1 - r.c, (1 - r.c)/2, 1 + r.al, -2*r.c, 1 - r.al); },
+  highpass: function(f, q){ var r = rbj(f, q); return norm((1 + r.c)/2, -(1 + r.c), (1 + r.c)/2, 1 + r.al, -2*r.c, 1 - r.al); },
+  bandpass: function(f, q){ var r = rbj(f, q); return norm(r.al, 0, -r.al, 1 + r.al, -2*r.c, 1 - r.al); },
+  notch: function(f, q){ var r = rbj(f, q); return norm(1, -2*r.c, 1, 1 + r.al, -2*r.c, 1 - r.al); },
+  allpass: function(f, q){ var r = rbj(f, q); return norm(1 - r.al, -2*r.c, 1 + r.al, 1 + r.al, -2*r.c, 1 - r.al); },
+  peak: function(f, q, db){ var r = rbj(f, q), A = Math.pow(10, db/40); return norm(1 + r.al*A, -2*r.c, 1 - r.al*A, 1 + r.al/A, -2*r.c, 1 - r.al/A); },
+  lowshelf: function(f, q, db){
+    var r = rbj(f, q), A = Math.pow(10, db/40), c = r.c, k = 2*Math.sqrt(A)*r.al;
+    return norm(A*((A+1) - (A-1)*c + k), 2*A*((A-1) - (A+1)*c), A*((A+1) - (A-1)*c - k), (A+1) + (A-1)*c + k, -2*((A-1) + (A+1)*c), (A+1) + (A-1)*c - k);
+  },
+  highshelf: function(f, q, db){
+    var r = rbj(f, q), A = Math.pow(10, db/40), c = r.c, k = 2*Math.sqrt(A)*r.al;
+    return norm(A*((A+1) + (A-1)*c + k), -2*A*((A-1) + (A+1)*c), A*((A+1) + (A-1)*c - k), (A+1) - (A-1)*c + k, 2*((A-1) - (A+1)*c), (A+1) - (A-1)*c - k);
+  },
+  onepole_lowpass: function(f){ var g = Math.tan(Math.PI*f/FS); return {b0: g/(1+g), b1: g/(1+g), b2: 0, a1: (g-1)/(1+g), a2: 0}; },
+  onepole_highpass: function(f){ var g = Math.tan(Math.PI*f/FS); return {b0: 1/(1+g), b1: -1/(1+g), b2: 0, a1: (g-1)/(1+g), a2: 0}; },
+  butterQ: function(order, k){ return 1 / (2*Math.sin((2*k + 1)*Math.PI/(2*order))); },
+  /* Returns the sections in the engine's order: the first-order one first, then lowest Q to highest. Each has .q (0 for first order). */
+  butter: function(f, order, high){
+    var out = [], s;
+    if (order % 2 === 1){ s = high ? design.onepole_highpass(f) : design.onepole_lowpass(f); s.q = 0; out.push(s); }
+    for (var k = Math.floor(order/2) - 1; k >= 0; k--){
+      var q = design.butterQ(order, k);
+      s = high ? design.highpass(f, q) : design.lowpass(f, q); s.q = q; out.push(s);
+    }
+    return out;
+  },
+  svf: function(f, q, low, band, high){
+    var g = Math.tan(Math.PI*f/FS), k = 1/q, g2 = g*g, kg = k*g;
+    return norm(low*g2 + band*kg + high, 2*low*g2 - 2*high, low*g2 - band*kg + high, 1 + kg + g2, 2*g2 - 2, 1 - kg + g2);
+  }
+};
+/* H(e^{iw}) for the engine's rule  y = b0 x + b1 x1 + b2 x2 - a1 y1 - a2 y2 */
+function biquadH(c, w){
+  var c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2*w), s2 = Math.sin(2*w);
+  var nr = c.b0 + c.b1*c1 + c.b2*c2, ni = -(c.b1*s1 + c.b2*s2);
+  var dr = 1 + c.a1*c1 + c.a2*c2, di = -(c.a1*s1 + c.a2*s2);
+  var den = Math.max(dr*dr + di*di, 1e-300);
+  return {re: (nr*dr + ni*di)/den, im: (ni*dr - nr*di)/den};
+}
+function biquadMag(c, w){ var h = biquadH(c, w); return Math.hypot(h.re, h.im); }
+function chainMag(sections, w){ var m = 1; for (var i = 0; i < sections.length; i++) m *= biquadMag(sections[i], w); return m; }
+function biquadStable(c){ return Math.abs(c.a2) < 1 && Math.abs(c.a1) < 1 + c.a2; }
+/* Comb with a delay of d samples (may be fractional, read by linear interpolation as the engine does) and copy level g. */
+function combMag(feedback, d, g, w){
+  var n = Math.floor(d), fr = d - n;
+  var re = g*((1 - fr)*Math.cos(w*n) + fr*Math.cos(w*(n+1))), im = -g*((1 - fr)*Math.sin(w*n) + fr*Math.sin(w*(n+1)));
+  return feedback ? 1/Math.max(Math.hypot(1 - re, -im), 1e-12) : Math.hypot(1 + re, im);
+}
+function firMag(h, w){
+  var re = 0, im = 0;
+  for (var k = 0; k < h.length; k++){ re += h[k]*Math.cos(w*k); im -= h[k]*Math.sin(w*k); }
+  return Math.hypot(re, im);
+}
+/* fxlib:end */
+/* common:start  drawing and audio shared by the filter explainers */
+/* ---------- drawing helpers ---------- */
+function $(s){ return document.querySelector(s); }
+var COL = {};
+var MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
+function readColors(){
+  var s = getComputedStyle(document.documentElement);
+  ['ink','muted','pole','zero','panel','bg'].forEach(function(k){ COL[k] = s.getPropertyValue('--'+k).trim() || '#888'; });
+}
+function prep(cv, h){
+  var w = cv.clientWidth || (cv.parentElement && cv.parentElement.clientWidth) || 320;
+  w = Math.max(200, w);
+  var r = Math.min(window.devicePixelRatio || 1, 3);
+  cv.style.height = h + 'px';
+  var W = Math.round(w*r), H = Math.round(h*r);
+  if (cv.width !== W) cv.width = W;
+  if (cv.height !== H) cv.height = H;
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(r,0,0,r,0,0);
+  ctx.clearRect(0,0,w,h);
+  ctx.globalAlpha = 1; ctx.setLineDash([]);
+  return {ctx:ctx, w:w, h:h};
+}
+function line(ctx,x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+function fmtHz(f){ if (f < 100) return f.toFixed(1) + ' Hz'; if (f < 1000) return Math.round(f) + ' Hz'; return (f/1000).toFixed(f < 10000 ? 2 : 1) + ' kHz'; }
+function fmtDbv(d, dec){ if (d < -200) return '−∞ dB'; var s = Math.abs(d).toFixed(dec === undefined ? 1 : dec); return (parseFloat(s) === 0 ? '' : d > 0 ? '+' : '−') + s + ' dB'; }
+function fmtDb(m){ return fmtDbv(20*Math.log10(Math.max(m, 1e-15))); }
+function fmtN(v, d){ var s = Math.abs(v).toFixed(d); return (v < 0 && parseFloat(s) !== 0 ? '−' : '') + s; }
+function dbOf(m){ return 20*Math.log10(Math.max(m, 1e-15)); }
+/* sliders run 0..1000; these map them to a log range */
+function slLog(t, lo, hi){ return lo * Math.pow(hi/lo, t/1000); }
+function logSl(v, lo, hi){ return 1000 * Math.log(v/lo) / Math.log(hi/lo); }
+var NOTE_NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+function noteName(f){
+  var n = Math.round(12*Math.log2(f/440)) + 69;
+  if (n < 0 || n > 135) return '';
+  return NOTE_NAMES[n % 12] + (Math.floor(n/12) - 1);
+}
+
+/* Response plot. curves: [{mag: function(w) -> gain, color, width, alpha, dash, fill}], drawn in order. */
+function plotCurves(cv, hgt, curves, o){
+  o = o || {};
+  var P = prep(cv, hgt), ctx = P.ctx, w = P.w, h = P.h;
+  var L = 38, R = 10, T = 12, B = 24, W = w-L-R, H = h-T-B;
+  var logx = o.logx !== false;
+  var fmin = o.fmin !== undefined ? o.fmin : (logx ? 20 : 0), fmax = o.fmax || 20000;
+  var ymin = o.ymin === undefined ? -36 : o.ymin, ymax = o.ymax === undefined ? 18 : o.ymax;
+  function fx(f){ return logx ? L + Math.log(f/fmin)/Math.log(fmax/fmin)*W : L + (f-fmin)/(fmax-fmin)*W; }
+  function xf(x){ return logx ? fmin*Math.pow(fmax/fmin,(x-L)/W) : fmin + (x-L)/W*(fmax-fmin); }
+  function yd(d){ return T + (ymax-d)/(ymax-ymin)*H; }
+  ctx.font = '10.5px ' + MONO; ctx.lineWidth = 1;
+  var span = ymax - ymin, step = span > 80 ? 24 : span > 36 ? 12 : 6;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (var d = Math.ceil(ymin/step)*step; d <= ymax + 1e-9; d += step){
+    ctx.strokeStyle = COL.ink; ctx.globalAlpha = d === 0 ? .32 : .12; line(ctx, L, yd(d), L+W, yd(d));
+    ctx.globalAlpha = 1; ctx.fillStyle = COL.muted; ctx.fillText((d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d), L-6, yd(d));
+  }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('dB', 2, T+H+6);
+  var ticks, labels;
+  if (logx){
+    ticks = [20,50,100,200,500,1000,2000,5000,10000,20000].filter(function(f){ return f >= fmin && f <= fmax; });
+    labels = W > 420 ? ticks : [20,100,1000,10000];
+  } else {
+    var st = (fmax - fmin)/4; ticks = [fmin, fmin+st, fmin+2*st, fmin+3*st, fmax]; labels = ticks;
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ticks.forEach(function(f){
+    var x = fx(f); ctx.strokeStyle = COL.ink; ctx.globalAlpha = .1; line(ctx, x, T, x, T+H); ctx.globalAlpha = 1;
+    if (labels.indexOf(f) >= 0){ ctx.fillStyle = COL.muted; var s = f >= 1000 ? (Math.round(f/100)/10) + 'k' : String(Math.round(f)); ctx.fillText(s, Math.min(Math.max(x, L+8), L+W-10), T+H+6); }
+  });
+  (o.marks || []).forEach(function(m){
+    if (m.f < fmin || m.f > fmax) return;
+    var x = fx(m.f);
+    ctx.strokeStyle = COL.ink; ctx.globalAlpha = .45; ctx.setLineDash([3,3]); line(ctx, x, T, x, T+H); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (m.label){ ctx.fillStyle = COL.muted; ctx.textAlign = x > L + W*0.75 ? 'right' : 'left'; ctx.textBaseline = 'top'; ctx.fillText(m.label, x + (x > L + W*0.75 ? -4 : 4), T + 1 + (m.row || 0)*12); }
+  });
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T-1, W, H+2); ctx.clip();
+  var over = o.over || 1;
+  curves.forEach(function(cu){
+    var pts = [];
+    for (var i = 0; i <= W*over; i++){
+      var x = L + i/over, f = Math.max(xf(x), logx ? fmin : 0.5);
+      var m = cu.mag(TAU*f/FS);
+      var dd = 20*Math.log10(Math.max(isFinite(m) ? m : 1e9, 1e-9));
+      pts.push([x, yd(Math.max(ymin - 6, Math.min(ymax + 6, dd)))]);
+    }
+    var col = cu.color || COL.pole;
+    if (cu.fill){
+      ctx.beginPath(); ctx.moveTo(pts[0][0], T+H+2);
+      pts.forEach(function(p){ ctx.lineTo(p[0], p[1]); });
+      ctx.lineTo(pts[pts.length-1][0], T+H+2); ctx.closePath();
+      ctx.fillStyle = col; ctx.globalAlpha = .1; ctx.fill();
+    }
+    ctx.globalAlpha = cu.alpha === undefined ? 1 : cu.alpha;
+    ctx.setLineDash(cu.dash || []);
+    ctx.beginPath(); pts.forEach(function(p,i){ if (i) ctx.lineTo(p[0],p[1]); else ctx.moveTo(p[0],p[1]); });
+    ctx.strokeStyle = col; ctx.lineWidth = cu.width || 2; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  });
+  ctx.restore();
+  return {fx: fx, yd: yd, L: L, T: T, W: W, H: H, ctx: ctx};
+}
+
+/* Stem plot of a short list of numbers (weights or an impulse response); a line when there are many. */
+function plotStems(cv, hgt, v, o){
+  o = o || {};
+  var P = prep(cv, hgt), ctx = P.ctx, w = P.w, h = P.h;
+  var L = 38, R = 10, T = 10, B = 22, W = w-L-R, H = h-T-B, n = v.length;
+  var lo = 0, hi = 0;
+  for (var i = 0; i < n; i++){ if (isFinite(v[i])){ lo = Math.min(lo, v[i]); hi = Math.max(hi, v[i]); } }
+  if (o.ymax){ hi = o.ymax; lo = o.ymin !== undefined ? o.ymin : (lo < 0 ? -o.ymax : 0); }
+  if (hi - lo < 1e-9){ hi = 1; }
+  var pad = (hi - lo)*0.08; hi += pad; if (lo < 0) lo -= pad;
+  function X(i){ return L + (n > 1 ? i/(n-1) : .5)*(W-8) + 4; }
+  function Y(y){ return T + (hi - Math.max(lo, Math.min(hi, y)))/(hi-lo)*H; }
+  ctx.font = '10.5px ' + MONO; ctx.lineWidth = 1;
+  ctx.strokeStyle = COL.ink; ctx.globalAlpha = .32; line(ctx, L, Y(0), L+W, Y(0)); ctx.globalAlpha = 1;
+  ctx.fillStyle = COL.muted; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.fillText('0', L-6, Y(0));
+  var top = hi - pad; if (top > 0) ctx.fillText(Math.abs(top) >= 100 ? top.toExponential(0) : fmtN(top, top < 0.1 ? 3 : 2), L-6, Y(top));
+  var bot = lo + pad; if (lo < 0) ctx.fillText(Math.abs(bot) >= 100 ? bot.toExponential(0) : fmtN(bot, bot > -0.1 ? 3 : 2), L-6, Y(bot));
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(o.x0 || 'n = 0', L+2, T+H+6);
+  ctx.textAlign = 'right'; ctx.fillText(o.x1 || ('n = ' + (n-1)), L+W, T+H+6);
+  var col = o.color || COL.pole;
+  ctx.strokeStyle = col; ctx.fillStyle = col;
+  if (n <= 72){
+    ctx.lineWidth = n > 40 ? 1.5 : 2;
+    for (i = 0; i < n; i++){
+      line(ctx, X(i), Y(0), X(i), Y(v[i]));
+      ctx.beginPath(); ctx.arc(X(i), Y(v[i]), n > 40 ? 2 : 3.2, 0, TAU); ctx.fill();
+    }
+  } else {
+    ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.beginPath();
+    for (i = 0; i < n; i++){ if (i) ctx.lineTo(X(i), Y(v[i])); else ctx.moveTo(X(i), Y(v[i])); }
+    ctx.stroke();
+  }
+}
+
+/* The engine's loop, in JavaScript: first n outputs for the input x (an impulse if x is omitted). */
+function runBiquad(c, n, x){
+  var out = new Array(n), x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (var i = 0; i < n; i++){
+    var xi = x ? (x[i] || 0) : (i === 0 ? 1 : 0);
+    var y = c.b0*xi + c.b1*x1 + c.b2*x2 - c.a1*y1 - c.a2*y2;
+    x2 = x1; x1 = xi; y2 = y1; y1 = y;
+    out[i] = y;
+  }
+  return out;
+}
+
+/* ---------- audio: the benches' filters run sample by sample, like the engine ---------- */
+var PASS = {b0: 1, b1: 0, b2: 0, a1: 0, a2: 0};
+var au = {ctx: null, on: false, owner: null, get: null, src: 'pluck', sec: [], comb: null, fir: null, gain: 1, s: null};
+function auReset(){
+  au.sec = [];
+  for (var i = 0; i < 4; i++) au.sec.push({b0: 1, b1: 0, b2: 0, a1: 0, a2: 0, x1: 0, x2: 0, y1: 0, y2: 0});
+  au.comb = {buf: new Float32Array(4096), w: 0, d: 48, g: 0, fb: false};
+  au.fir = {h: new Float32Array(32), x: new Float32Array(32), w: 0}; au.fir.h[0] = 1;
+  au.gain = 1;
+  au.s = {ph: 0, n: 0, strings: null, next: 0, strum: 0};
+}
+var CHORD = [82.41, 123.47, 164.81, 196.00, 246.94, 329.63];  /* E minor, low to high */
+function sourceSample(sr){
+  var s = au.s, k;
+  if (au.src === 'noise') return (Math.random()*2 - 1)*0.4;
+  if (au.src === 'buzz'){ s.ph += 110/sr; if (s.ph >= 1) s.ph -= 1; return (2*s.ph - 1)*0.5; }
+  if (au.src === 'click'){ s.n++; if (s.n >= sr*0.7) s.n = 0; return s.n === 1 ? 0.9 : 0; }
+  /* 'pluck': six plucked strings (a delay line fed back through an average: itself a feedback comb, see the filter types page) */
+  if (!s.strings){
+    s.strings = CHORD.map(function(f){ return {N: Math.round(sr/f), buf: new Float32Array(Math.round(sr/f)), i: 0}; });
+    s.next = 0; s.strum = 0; s.n = 0;
+  }
+  if (s.n === s.next){
+    var idx = s.strum % 12, st = s.strings[idx < 6 ? idx : 11 - idx], prev = 0;
+    for (k = 0; k < st.N; k++){ var r = Math.random()*2 - 1; st.buf[k] = 0.5*(r + prev)*0.6; prev = r; }
+    s.strum++;
+    s.next = s.n + Math.round(sr*((s.strum % 6 === 0) ? 1.1 : 0.03));
+  }
+  s.n++;
+  var sum = 0;
+  for (k = 0; k < 6; k++){
+    var q = s.strings[k], a = q.buf[q.i], j = q.i + 1; if (j >= q.N) j = 0;
+    q.buf[q.i] = 0.4975*(a + q.buf[j]); q.i = j; sum += a;
+  }
+  return sum*0.55;
+}
+function audioProcess(ev){
+  var out = ev.outputBuffer.getChannelData(0), sr = au.ctx.sampleRate, n = out.length, i, k;
+  var F = au.on && au.get ? au.get() : null;
+  if (!F || F.mute){ for (i = 0; i < n; i++) out[i] = 0; if (F) auReset(); return; }
+  var tg = [], S = au.sec, C = au.comb, R = au.fir;
+  for (k = 0; k < 4; k++) tg.push((F.sections && F.sections[k]) || PASS);
+  var cg = F.comb ? F.comb.g : 0, cd = F.comb ? Math.max(1, Math.min(4000, F.comb.d)) : C.d;
+  if (F.comb) C.fb = !!F.comb.fb;
+  var ft = F.fir, gt = F.gain === undefined ? 1 : F.gain;
+  for (i = 0; i < n; i++){
+    var y = sourceSample(sr);
+    for (k = 0; k < 4; k++){
+      var c = S[k], t = tg[k];
+      c.b0 += (t.b0 - c.b0)*0.01; c.b1 += (t.b1 - c.b1)*0.01; c.b2 += (t.b2 - c.b2)*0.01; c.a1 += (t.a1 - c.a1)*0.01; c.a2 += (t.a2 - c.a2)*0.01;
+      var v = c.b0*y + c.b1*c.x1 + c.b2*c.x2 - c.a1*c.y1 - c.a2*c.y2;
+      if (!(Math.abs(v) <= 64)) v = v > 64 ? 64 : v < -64 ? -64 : 0;   /* the engine's safety net */
+      c.x2 = c.x1; c.x1 = y; c.y2 = c.y1; c.y1 = v; y = v;
+    }
+    C.g += (cg - C.g)*0.002; C.d += (cd - C.d)*0.0006;
+    if (F.comb || Math.abs(C.g) > 1e-4){
+      var rp = C.w - C.d; while (rp < 0) rp += 4096;
+      var i0 = Math.floor(rp), fr = rp - i0, o0 = C.buf[i0 & 4095], o1 = C.buf[(i0 + 1) & 4095];
+      var del = o0 + fr*(o1 - o0), yc = y + C.g*del;
+      if (!(Math.abs(yc) <= 64)) yc = 0;
+      C.buf[C.w] = C.fb ? yc : y; C.w = (C.w + 1) & 4095; y = yc;
+    } else { C.buf[C.w] = y; C.w = (C.w + 1) & 4095; }
+    if (ft || R.active){
+      R.active = !!ft;
+      R.x[R.w] = y; var acc = 0, idx = R.w;
+      for (k = 0; k < 32; k++){
+        var hk = R.h[k] + ((ft ? (ft[k] || 0) : (k === 0 ? 1 : 0)) - R.h[k])*0.01; R.h[k] = hk;
+        acc += hk*R.x[idx]; idx = (idx + 31) & 31;
+      }
+      R.w = (R.w + 1) & 31; y = acc;
+    }
+    au.gain += (gt - au.gain)*0.002;
+    out[i] = Math.tanh(y*au.gain*0.6)*0.5;
+  }
+}
+function audioStart(){
+  if (!au.ctx){
+    var AC = window.AudioContext || window.webkitAudioContext;
+    try { au.ctx = new AC({sampleRate: 48000}); } catch (e){ au.ctx = new AC(); }
+    auReset();
+    var node = au.ctx.createScriptProcessor(1024, 1, 1);
+    node.onaudioprocess = audioProcess;
+    var osc = au.ctx.createOscillator(), mute = au.ctx.createGain(); mute.gain.value = 0;
+    osc.connect(mute); mute.connect(node); osc.start();
+    node.connect(au.ctx.destination); au.node = node;
+  }
+  var pr = au.ctx.resume ? au.ctx.resume() : null;
+  if (pr && pr.catch) pr.catch(function(){});
+  au.on = true;
+}
+function audioStop(){ au.on = false; au.owner = null; try { if (au.ctx && au.ctx.suspend) au.ctx.suspend(); } catch (e){} }
+var listenButtons = [];
+/* One Listen button per bench; only one bench plays at a time. get() returns {sections, comb, fir, gain, mute}. */
+function wireListen(btn, srcSel, get){
+  listenButtons.push(btn);
+  function label(){ listenButtons.forEach(function(b){ var on = au.on && au.owner === b; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Stop' : 'Listen'; }); }
+  btn.addEventListener('click', function(){
+    if (au.on && au.owner === btn){ audioStop(); label(); return; }
+    try {
+      audioStart(); au.owner = btn; au.get = get; if (srcSel) au.src = srcSel.value;
+    } catch (err){
+      au.on = false; au.owner = null;
+      var note = btn.parentElement.parentElement.querySelector('.audionote');
+      if (note) note.textContent = 'Audio could not start in this browser view. The plots still work.';
+    }
+    label();
+  });
+  if (srcSel) srcSel.addEventListener('change', function(){ if (au.owner === btn) au.src = srcSel.value; });
+}
+/* Settings glide a fraction of the way each audio block, as the engine glides them: frequencies and Q in ratios, the rest in steps. */
+function glideTo(cur, target, logKeys){
+  for (var k in target){
+    if (typeof target[k] !== 'number'){ cur[k] = target[k]; continue; }
+    if (cur[k] === undefined || !isFinite(cur[k])){ cur[k] = target[k]; continue; }
+    if (logKeys.indexOf(k) >= 0 && cur[k] > 0 && target[k] > 0) cur[k] = Math.exp(Math.log(cur[k]) + (Math.log(target[k]) - Math.log(cur[k]))*0.5);
+    else cur[k] += (target[k] - cur[k])*0.5;
+    if (Math.abs(cur[k] - target[k]) < 1e-6*Math.max(1, Math.abs(target[k]))) cur[k] = target[k];
+  }
+  return cur;
+}
+var redraws = [];
+function redrawAll(){ readColors(); redraws.forEach(function(f){ f(); }); }
+function startPage(){
+  redrawAll();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(redrawAll);
+  var rq = 0, lastW = 0;
+  function onResize(){ var wNow = document.querySelector('main').clientWidth; if (wNow === lastW) return; lastW = wNow; cancelAnimationFrame(rq); rq = requestAnimationFrame(redrawAll); }
+  if (window.ResizeObserver) new ResizeObserver(onResize).observe(document.querySelector('main'));
+  else window.addEventListener('resize', onResize);
+  if (window.matchMedia){ var mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', redrawAll); }
+  new MutationObserver(redrawAll).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+}
+/* common:end */
+
+/* ---------- Bench 1: the loop as a table ---------- */
+var T1 = {
+  pass: {b0: 1, b1: 0, b2: 0, a1: 0, a2: 0},
+  avg: {b0: 1/3, b1: 1/3, b2: 1/3, a1: 0, a2: 0},
+  decay: {b0: 0.1, b1: 0, b2: 0, a1: -0.9, a2: 0},
+  ring: {b0: 1, b1: 0, b2: 0, a1: -1.8, a2: 0.9},
+  lp: design.lowpass(5000, Math.SQRT1_2)
+};
+function drawT1(){
+  var c = T1[$('#t1f').value], step = $('#t1x').value === 'step', rows = 9;
+  $('#t1c').innerHTML = '<span class="m">b0</span> ' + fmtN(c.b0, 4) + ' <span class="m">b1</span> ' + fmtN(c.b1, 4) + ' <span class="m">b2</span> ' + fmtN(c.b2, 4) + ' <span class="m">· a1</span> ' + fmtN(c.a1, 4) + ' <span class="m">a2</span> ' + fmtN(c.a2, 4);
+  var h = '<thead><tr><th>n</th><th>x[n]</th><th>x[n−1]</th><th>x[n−2]</th><th>y[n−1]</th><th>y[n−2]</th><th>y[n]</th></tr></thead><tbody>';
+  var x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (var n = 0; n < rows; n++){
+    var x = step ? 1 : (n === 0 ? 1 : 0);
+    var y = c.b0*x + c.b1*x1 + c.b2*x2 - c.a1*y1 - c.a2*y2;
+    h += '<tr><td>' + n + '</td><td>' + x + '</td><td>' + x1 + '</td><td>' + x2 + '</td><td>' + fmtN(y1, 4) + '</td><td>' + fmtN(y2, 4) + '</td><td class="y">' + fmtN(y, 4) + '</td></tr>';
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+  }
+  $('#t1t').innerHTML = h + '</tbody>';
+}
+$('#t1f').addEventListener('change', drawT1);
+$('#t1x').addEventListener('change', drawT1);
+
+/* ---------- Bench 2: the b half ---------- */
+function w2c(){ return {b0: parseFloat($('#w2b0').value), b1: parseFloat($('#w2b1').value), b2: parseFloat($('#w2b2').value), a1: 0, a2: 0}; }
+function drawW2(){
+  var c = w2c();
+  $('#w2b0v').textContent = fmtN(c.b0, 3); $('#w2b1v').textContent = fmtN(c.b1, 3); $('#w2b2v').textContent = fmtN(c.b2, 3);
+  plotStems($('#w2i'), 110, [c.b0, c.b1, c.b2, 0, 0, 0, 0, 0, 0, 0, 0, 0], {ymax: 2, ymin: -2, color: COL.zero, x1: 'n = 11'});
+  plotCurves($('#w2m'), 170, [{mag: function(w){ return biquadMag(c, w); }, color: COL.zero, fill: true}], {ymin: -60, ymax: 18, fmax: 24000});
+  var lo = Math.abs(c.b0 + c.b1 + c.b2), hi = Math.abs(c.b0 - c.b1 + c.b2);
+  var s = '<span class="m">gain at the bottom (0 Hz):</span> |b0 + b1 + b2| = ' + fmtN(lo, 3) + ' (' + fmtDb(lo) + ')<br><span class="m">gain at the top (24 kHz):</span> |b0 − b1 + b2| = ' + fmtN(hi, 3) + ' (' + fmtDb(hi) + ')';
+  if (Math.abs(c.b0 - c.b2) < 0.0015 && Math.abs(c.b0) > 1e-6 && Math.abs(c.b1) <= 2*Math.abs(c.b0)){
+    var f = Math.acos(Math.max(-1, Math.min(1, -c.b1/(2*c.b0))))/TAU*FS;
+    s += '<br><span class="m">b0 = b2, so one frequency is cancelled completely:</span> ' + fmtHz(f);
+  } else s += '<br><span class="m">no frequency is cancelled completely (that needs b0 = b2)</span>';
+  $('#w2r').innerHTML = s;
+}
+['#w2b0','#w2b1','#w2b2'].forEach(function(id){ $(id).addEventListener('input', function(){ document.querySelectorAll('#w2p button').forEach(function(b){ b.classList.remove('on'); }); drawW2(); }); });
+document.querySelectorAll('#w2p button').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    var v = btn.getAttribute('data-b').split(',');
+    $('#w2b0').value = v[0]; $('#w2b1').value = v[1]; $('#w2b2').value = v[2];
+    document.querySelectorAll('#w2p button').forEach(function(b){ b.classList.toggle('on', b === btn); });
+    drawW2();
+  });
+});
+
+/* ---------- Benches 3 and 4 share one feedback pair ---------- */
+var fb = {a1: -1.8, a2: 0.9, zoom: false};
+function fbInfo(a1, a2){
+  var o = {stable: Math.abs(a2) < 1 && Math.abs(a1) < 1 + a2, rings: a1*a1 < 4*a2};
+  o.edge = !o.stable && a2 <= 1 + 1e-9 && Math.abs(a1) <= 1 + a2 + 1e-9;
+  if (o.rings){
+    o.r = Math.sqrt(a2); o.th = Math.acos(Math.max(-1, Math.min(1, -a1/(2*o.r)))); o.f = o.th/TAU*FS;
+    o.t60 = o.r < 1 ? Math.log(1000)/-Math.log(o.r) : Infinity;
+  } else {
+    var d = Math.sqrt(a1*a1 - 4*a2); o.p1 = (-a1 + d)/2; o.p2 = (-a1 - d)/2;
+  }
+  return o;
+}
+function fbText(o){
+  if (o.rings){
+    var t = o.t60 === Infinity ? 'never dies away' : (o.t60 < 480 ? Math.round(o.t60) + ' samples' : (o.t60/48).toFixed(o.t60 < 4800 ? 1 : 0) + ' ms') + ' to fall to a thousandth';
+    return '<span class="m">rings at</span> ' + fmtHz(o.f) + ' <span class="m">(θ = ' + (o.th*180/Math.PI).toFixed(2) + '° per sample) · each sample ×</span> ' + o.r.toFixed(4) + ' <span class="m">·</span> ' + t;
+  }
+  return '<span class="m">no ring: two plain decays, each sample ×</span> ' + fmtN(o.p1, 4) + ' <span class="m">and ×</span> ' + fmtN(o.p2, 4);
+}
+function fbStatus(el, o){
+  el.className = 'status ' + (o.stable ? 'ok' : 'bad');
+  el.textContent = o.stable ? 'Stable: inside the triangle. The response to a click dies away.' : o.edge ? 'On the edge: the response neither dies away nor grows. Not usable as a filter.' : 'Unstable: outside the triangle. The response grows without limit.';
+}
+function drawW3(){
+  var c = {b0: 1, b1: 0, b2: 0, a1: fb.a1, a2: fb.a2}, o = fbInfo(fb.a1, fb.a2);
+  $('#w3a1').value = fb.a1; $('#w3a2').value = fb.a2;
+  $('#w3a1v').textContent = fmtN(fb.a1, 3); $('#w3a2v').textContent = fmtN(fb.a2, 3);
+  var h = runBiquad(c, 96), big = 0; h.forEach(function(v){ big = Math.max(big, Math.abs(v)); });
+  plotStems($('#w3i'), 130, h, o.stable || big < 50 ? {} : {ymax: 50, ymin: -50});
+  plotCurves($('#w3m'), 170, [{mag: function(w){ return biquadMag(c, w); }, fill: true}], {ymin: -24, ymax: 60, fmax: 24000});
+  $('#w3r').innerHTML = fbText(o);
+  fbStatus($('#w3s'), o);
+}
+$('#w3a1').addEventListener('input', function(e){ fb.a1 = parseFloat(e.target.value); drawW3(); drawW4(); });
+$('#w3a2').addEventListener('input', function(e){ fb.a2 = parseFloat(e.target.value); drawW3(); drawW4(); });
+
+function niceStep(span){ var p = Math.pow(10, Math.floor(Math.log10(span))), m = span/p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10)*p; }
+/* The (a1, a2) plane with the triangle, the ringing bowl and axis ticks. */
+function drawTri(cv, hgt, v){
+  var P = prep(cv, hgt), ctx = P.ctx, w = P.w, h = P.h, L = 40, R = 10, T = 10, B = 24, W = w-L-R, H = h-T-B;
+  function X(a1){ return L + (a1 - v.x0)/(v.x1 - v.x0)*W; }
+  function Y(a2){ return T + (v.y1 - a2)/(v.y1 - v.y0)*H; }
+  function inv(px, py){ return [v.x0 + (px - L)/W*(v.x1 - v.x0), v.y1 - (py - T)/H*(v.y1 - v.y0)]; }
+  ctx.font = '10.5px ' + MONO; ctx.lineWidth = 1; ctx.fillStyle = COL.muted;
+  var sx = niceStep((v.x1 - v.x0)/4), sy = niceStep((v.y1 - v.y0)/4), t;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (t = Math.ceil(v.x0/sx - 1e-9)*sx; t <= v.x1 + 1e-9; t += sx){
+    ctx.strokeStyle = COL.ink; ctx.globalAlpha = Math.abs(t) < 1e-9 ? .3 : .1; line(ctx, X(t), T, X(t), T+H); ctx.globalAlpha = 1;
+    ctx.fillText(fmtN(t, sx < 0.1 ? 2 : sx < 1 ? 1 : 0), X(t), T+H+6);
+  }
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (t = Math.ceil(v.y0/sy - 1e-9)*sy; t <= v.y1 + 1e-9; t += sy){
+    ctx.strokeStyle = COL.ink; ctx.globalAlpha = Math.abs(t) < 1e-9 ? .3 : .1; line(ctx, L, Y(t), L+W, Y(t)); ctx.globalAlpha = 1;
+    ctx.fillText(fmtN(t, sy < 0.1 ? 2 : sy < 1 ? 1 : 0), L-6, Y(t));
+  }
+  ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText('a1 →', L+W, T+H-3);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('↑ a2', L+4, T+2);
+  ctx.save(); ctx.beginPath(); ctx.rect(L, T, W, H); ctx.clip();
+  ctx.beginPath();
+  for (var i = 0; i <= 200; i++){ var a = -2 + 4*i/200; if (i) ctx.lineTo(X(a), Y(a*a/4)); else ctx.moveTo(X(a), Y(a*a/4)); }
+  ctx.closePath(); ctx.fillStyle = COL.zero; ctx.globalAlpha = .13; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.moveTo(X(-2), Y(1)); ctx.lineTo(X(2), Y(1)); ctx.lineTo(X(0), Y(-1)); ctx.closePath();
+  ctx.strokeStyle = COL.ink; ctx.lineWidth = 2; ctx.stroke();
+  return {ctx: ctx, X: X, Y: Y, inv: inv, L: L, T: T, W: W, H: H, done: function(){ ctx.restore(); }};
+}
+var VIEW_FULL = {x0: -2.3, x1: 2.3, y0: -1.25, y1: 1.25}, VIEW_CORNER = {x0: -2.01, x1: -1.55, y0: 0.6, y1: 1.012};
+var tri4 = null;
+function drawW4(){
+  var cv = $('#w4t'), wd = cv.clientWidth || 320, hh = Math.round(Math.min(330, Math.max(230, wd*0.55)));
+  var G = drawTri(cv, hh, fb.zoom ? VIEW_CORNER : VIEW_FULL), ctx = G.ctx, o = fbInfo(fb.a1, fb.a2);
+  tri4 = G;
+  /* where Q 0.7 cookbook filters live, 20 Hz to 20 kHz */
+  ctx.strokeStyle = COL.ink; ctx.globalAlpha = .55; ctx.lineWidth = 1.2; ctx.beginPath();
+  for (var i = 0; i <= 240; i++){ var c = design.lowpass(20*Math.pow(1000, i/240), Math.SQRT1_2); if (i) ctx.lineTo(G.X(c.a1), G.Y(c.a2)); else ctx.moveTo(G.X(c.a1), G.Y(c.a2)); }
+  ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.font = '10.5px ' + MONO; ctx.fillStyle = COL.ink; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  (fb.zoom ? [100, 300, 1000, 2000, 3000] : [1000, 5000, 10000, 20000]).forEach(function(f){
+    var c = design.lowpass(f, Math.SQRT1_2), x = G.X(c.a1), y = G.Y(c.a2);
+    ctx.beginPath(); ctx.arc(x, y, 2.6, 0, TAU); ctx.fill();
+    ctx.globalAlpha = .8; ctx.fillText(f >= 1000 ? (f/1000) + 'k' : f + ' Hz', x + 6, y + 9); ctx.globalAlpha = 1;
+  });
+  if (!fb.zoom){
+    ctx.fillStyle = COL.muted; ctx.textAlign = 'center';
+    ctx.fillText('rings', G.X(0), G.Y(0.55)); ctx.fillText('no ring', G.X(0), G.Y(-0.45));
+    ctx.fillText('unstable', G.X(-1.55), G.Y(-0.6)); ctx.fillText('unstable', G.X(1.55), G.Y(-0.6));
+  }
+  var px = G.X(fb.a1), py = G.Y(fb.a2), col = o.stable ? COL.zero : COL.pole;
+  ctx.beginPath(); ctx.arc(px, py, 8, 0, TAU); ctx.fillStyle = col; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = COL.panel; ctx.stroke();
+  G.done();
+  $('#w4r').innerHTML = '<span class="m">a1</span> ' + fmtN(fb.a1, 4) + ' <span class="m">a2</span> ' + fmtN(fb.a2, 4) + '<br>' + fbText(o);
+  fbStatus($('#w4s'), o);
+  var h = runBiquad({b0: 1, b1: 0, b2: 0, a1: fb.a1, a2: fb.a2}, 480), big = 0; h.forEach(function(v){ big = Math.max(big, Math.abs(v)); });
+  plotStems($('#w4i'), 120, h, o.stable || big < 50 ? {x1: '10 ms'} : {ymax: 50, ymin: -50, x1: '10 ms'});
+}
+function spot(f, ms){ var r = Math.exp(-Math.log(1000)/(ms*48)); return [-2*r*Math.cos(TAU*f/FS), r*r]; }
+var SPOTS = {decay: [-0.9, 0], a440: spot(440, 20), long: spot(2000, 60), top: [-2*Math.cos(TAU*1000/FS), 1]};
+document.querySelectorAll('#w4p button').forEach(function(btn){
+  btn.addEventListener('click', function(){ var s = SPOTS[btn.getAttribute('data-spot')]; fb.a1 = s[0]; fb.a2 = s[1]; drawW3(); drawW4(); });
+});
+$('#w4z').addEventListener('click', function(e){
+  fb.zoom = !fb.zoom; e.currentTarget.classList.toggle('on', fb.zoom); e.currentTarget.setAttribute('aria-pressed', String(fb.zoom));
+  e.currentTarget.textContent = fb.zoom ? 'Show the whole triangle' : 'Zoom to the corner';
+  if (fb.zoom && (fb.a1 > -1.56 || fb.a2 < 0.61)){ var s = spot(440, 20); fb.a1 = s[0]; fb.a2 = s[1]; drawW3(); }
+  drawW4();
+});
+(function(){
+  var cv = $('#w4t'), dragging = false;
+  function move(e){
+    var r = cv.getBoundingClientRect(), p = tri4.inv(e.clientX - r.left, e.clientY - r.top);
+    fb.a1 = Math.max(-2.2, Math.min(2.2, p[0])); fb.a2 = Math.max(-1.2, Math.min(1.2, p[1]));
+    drawW3(); drawW4();
+  }
+  cv.addEventListener('pointerdown', function(e){ dragging = true; try { cv.setPointerCapture(e.pointerId); } catch (x){} move(e); e.preventDefault(); });
+  cv.addEventListener('pointermove', function(e){ if (dragging) move(e); });
+  cv.addEventListener('pointerup', function(){ dragging = false; });
+  cv.addEventListener('pointercancel', function(){ dragging = false; });
+})();
+function peakOf(c){ var m = 0; for (var i = 0; i <= 400; i++){ m = Math.max(m, biquadMag(c, TAU*10*Math.pow(2400, i/400)/FS)); } return m; }
+wireListen($('#w4l'), $('#w4src'), function(){
+  var o = fbInfo(fb.a1, fb.a2);
+  if (!o.stable) return {mute: true};
+  var c = {b0: 1, b1: 0, b2: 0, a1: fb.a1, a2: fb.a2};
+  if (au.src === 'click'){   /* scale so the ring itself is a comfortable size */
+    var h = runBiquad(c, 1500), big = 1e-6; h.forEach(function(v){ big = Math.max(big, Math.abs(v)); });
+    c.b0 = 0.7/big;
+  } else c.b0 = 1/Math.max(peakOf(c), 1e-6);   /* peak at 0 dB */
+  return {sections: [c]};
+});
+
+/* ---------- Bench 5: recipes ---------- */
+var w5cur = {};
+function w5set(){
+  var fam = $('#w5f').value, shelf = fam === 'lowshelf' || fam === 'highshelf', hasGain = shelf || fam === 'peak';
+  return {fam: fam, hasGain: hasGain, f: slLog(parseFloat($('#w5hz').value), 20, 20000), q: Math.min(slLog(parseFloat($('#w5q').value), 0.1, 30), shelf ? 4 : 30), g: parseFloat($('#w5g').value)};
+}
+function w5design(s){ return s.hasGain ? design[s.fam](s.f, s.q, s.g) : design[s.fam](s.f, s.q); }
+function drawW5(){
+  var s = w5set(), c = w5design(s);
+  $('#w5g').disabled = !s.hasGain;
+  $('#w5hzv').textContent = fmtHz(s.f); $('#w5qv').textContent = s.q.toFixed(s.q < 1 ? 3 : 2); $('#w5gv').textContent = s.hasGain ? fmtDbv(s.g) : 'not used';
+  plotCurves($('#w5m'), 190, [{mag: function(w){ return biquadMag(c, w); }, fill: true}], {ymin: -42, ymax: 27, marks: [{f: s.f}]});
+  var o = fbInfo(c.a1, c.a2);
+  $('#w5r').innerHTML = '<span class="hl-z">b0</span> ' + fmtN(c.b0, 7) + ' &nbsp;<span class="hl-z">b1</span> ' + fmtN(c.b1, 7) + ' &nbsp;<span class="hl-z">b2</span> ' + fmtN(c.b2, 7) + '<br><span class="hl-p">a1</span> ' + fmtN(c.a1, 7) + ' &nbsp;<span class="hl-p">a2</span> ' + fmtN(c.a2, 7) + '<br>' + fbText(o);
+  function j(v){ return String(parseFloat(v.toPrecision(9))); }
+  $('#w5j').textContent = '{"effect": "biquad", "params": {"b0": ' + j(c.b0) + ', "b1": ' + j(c.b1) + ', "b2": ' + j(c.b2) + ',\n                                "a1": ' + j(c.a1) + ', "a2": ' + j(c.a2) + '}}';
+}
+['#w5f','#w5hz','#w5q','#w5g'].forEach(function(id){ $(id).addEventListener(id === '#w5f' ? 'change' : 'input', drawW5); });
+wireListen($('#w5l'), $('#w5src'), function(){
+  var s = w5set();
+  if (w5cur.fam !== s.fam) w5cur = {};
+  glideTo(w5cur, s, ['f', 'q']);
+  var c = w5design(w5cur);
+  return {sections: [c], gain: 1/Math.max(1, peakOf(c)/4)};
+});
+
+/* ---------- Bench 6: two routes between two low-passes ---------- */
+function drawW6(){
+  var fa = slLog(parseFloat($('#w6a').value), 20, 20000), fz = slLog(parseFloat($('#w6b').value), 20, 20000), Q = Math.SQRT1_2;
+  $('#w6av').textContent = fmtHz(fa); $('#w6bv').textContent = fmtHz(fz);
+  var A = design.lowpass(fa, Q), Z = design.lowpass(fz, Q), N = 160, straight = [], glide = [], i, k;
+  for (i = 0; i <= N; i++){
+    var t = i/N, c = {};
+    for (k in A) c[k] = A[k] + (Z[k] - A[k])*t;
+    straight.push(c);
+    glide.push(design.lowpass(Math.exp(Math.log(fa) + (Math.log(fz) - Math.log(fa))*t), Q));
+  }
+  var cv = $('#w6t'), wd = cv.clientWidth || 320;
+  var x0 = Math.min(A.a1, Z.a1), x1 = Math.max(A.a1, Z.a1), y0 = Math.min(A.a2, Z.a2), y1 = Math.max(A.a2, Z.a2);
+  glide.forEach(function(g){ y0 = Math.min(y0, g.a2); y1 = Math.max(y1, g.a2); });
+  var mx = Math.max((x1 - x0)*0.12, 0.02), my = Math.max((y1 - y0)*0.15, 0.02);
+  var G = drawTri(cv, Math.round(Math.min(280, Math.max(200, wd*0.45))), {x0: Math.max(-2.3, x0 - mx), x1: Math.min(2.3, x1 + mx), y0: Math.max(-1.25, y0 - my), y1: Math.min(1.25, Math.max(y1, 1) + my*0.6)}), ctx = G.ctx;
+  [[straight, COL.pole], [glide, COL.zero]].forEach(function(p){
+    ctx.strokeStyle = p[1]; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.beginPath();
+    p[0].forEach(function(c, j){ if (j) ctx.lineTo(G.X(c.a1), G.Y(c.a2)); else ctx.moveTo(G.X(c.a1), G.Y(c.a2)); });
+    ctx.stroke();
+  });
+  ctx.fillStyle = COL.ink;
+  [A, Z].forEach(function(c){ ctx.beginPath(); ctx.arc(G.X(c.a1), G.Y(c.a2), 4.5, 0, TAU); ctx.fill(); });
+  G.done();
+  var ps = straight.map(peakOf), pg = glide.map(peakOf), worst = 0, wi = 0;
+  ps.forEach(function(v, j){ if (v > worst){ worst = v; wi = j; } });
+  /* peak gain along the way, drawn with the stem plotter's line mode */
+  var P = prep($('#w6g'), 130), c2 = P.ctx, L = 38, T = 10, W = P.w - 48, H = 130 - 34, top = Math.max(12, Math.ceil(dbOf(worst)/6)*6 + 6);
+  function yy(d){ return T + (top - Math.max(-6, Math.min(top, d)))/(top + 6)*H; }
+  c2.font = '10.5px ' + MONO; c2.fillStyle = COL.muted; c2.textAlign = 'right'; c2.textBaseline = 'middle';
+  for (var d = 0; d <= top; d += top > 24 ? 12 : 6){ c2.strokeStyle = COL.ink; c2.globalAlpha = d === 0 ? .32 : .12; line(c2, L, yy(d), L+W, yy(d)); c2.globalAlpha = 1; c2.fillText((d > 0 ? '+' : '') + d, L-6, yy(d)); }
+  c2.textAlign = 'left'; c2.textBaseline = 'top'; c2.fillText('start', L, T+H+6); c2.fillText('dB', 2, T+H+6);
+  c2.textAlign = 'right'; c2.fillText('arrived (20 ms)', L+W, T+H+6);
+  [[ps, COL.pole], [pg, COL.zero]].forEach(function(p){
+    c2.strokeStyle = p[1]; c2.lineWidth = 2; c2.lineJoin = 'round'; c2.beginPath();
+    p[0].forEach(function(v, j){ var x = L + j/N*W, y = yy(dbOf(v)); if (j) c2.lineTo(x, y); else c2.moveTo(x, y); });
+    c2.stroke();
+  });
+  var worstG = Math.max.apply(null, pg);
+  $('#w6r').innerHTML = '<span class="hl-p">straight line:</span> passes through a filter that boosts by up to ' + fmtDb(worst) + ' (' + worst.toFixed(1) + '× the input), ' + Math.round(100*wi/N) + ' % of the way<br><span class="hl-z">settings glided:</span> never louder than ' + fmtDb(worstG) + '. Every filter on the way is a plain low-pass.';
+}
+$('#w6a').addEventListener('input', drawW6);
+$('#w6b').addEventListener('input', drawW6);
+
+/* ---------- computed sentences in section 6 ---------- */
+(function(){
+  var A = design.lowpass(100, Math.SQRT1_2), Z = design.lowpass(200, Math.SQRT1_2);
+  var mix = {b0: A.b0, b1: A.b1, b2: A.b2, a1: A.a1, a2: Z.a2}, d = Math.sqrt(mix.a1*mix.a1 - 4*mix.a2), p = (-mix.a1 + d)/2;
+  $('#e2').innerHTML = 'An example: moving a low-pass from 100 Hz to 200 Hz changes the pair from (' + fmtN(A.a1, 4) + ', ' + fmtN(A.a2, 4) + ') to (' + fmtN(Z.a1, 4) + ', ' + fmtN(Z.a2, 4) + '). Both are safe. But the new <i>a</i><sub>2</sub> with the old <i>a</i><sub>1</sub> gives |<i>a</i><sub>1</sub>| = ' + Math.abs(mix.a1).toFixed(4) + ' against a limit of 1 + <i>a</i><sub>2</sub> = ' + (1 + mix.a2).toFixed(4) + ': outside the triangle, with an output that grows by ' + ((p - 1)*100).toFixed(0) + ' % every sample.';
+  var c20 = design.lowpass(20, Math.SQRT1_2), c1k = design.lowpass(1000, Math.SQRT1_2);
+  $('#e4').innerHTML = 'That is fine for a filter at 1 kHz, whose pair sits ' + (1 + c1k.a1 + c1k.a2).toFixed(4) + ' from the left edge of the triangle. A 20 Hz filter sits ' + (1 + c20.a1 + c20.a2).toFixed(7) + ' from it, so each rounding step is about ' + (100*1.19e-7/(1 + c20.a1 + c20.a2)).toFixed(0) + ' % of the whole distance.';
+})();
+
+redraws.push(drawT1, drawW2, drawW3, drawW4, drawW5, drawW6);
+readColors();
+startPage();
+})();
+</script>
+</body>
+</html>

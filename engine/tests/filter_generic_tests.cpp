@@ -45,7 +45,10 @@ void operator delete(void* p) noexcept {
   if (p && g_watchAllocs.load(std::memory_order_relaxed)) g_allocEvents.fetch_add(1);
   std::free(p);
 }
-void operator delete(void* p, std::size_t) noexcept { operator delete(p); }
+void operator delete(void* p, std::size_t) noexcept {
+  if (p && g_watchAllocs.load(std::memory_order_relaxed)) g_allocEvents.fetch_add(1);
+  std::free(p);
+}
 
 namespace {
 
