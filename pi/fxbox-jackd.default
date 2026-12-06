@@ -6,10 +6,10 @@
 #   sudo systemctl restart fxbox-jackd     # the engine restarts with it
 #
 #   -R -P 70        real-time scheduling (SCHED_FIFO) at priority 70
-#   -S              (not set) synchronous mode; add it right after "-P 70" to try it
+#   -S              synchronous mode: one buffer less latency (6.3 ms at 128, measured 2026-12-06); remove it to go back to async (8.9 ms)
 #   -d alsa         everything after this goes to the ALSA driver:
 #   -d hw:pisound     the sound card
 #   -r 48000          sample rate
 #   -p 128            buffer size in samples (64 / 128 / 256)
 #   -n 2              periods per buffer
-JACKD_ARGS="-R -P 70 -d alsa -d hw:pisound -r 48000 -p 128 -n 2"
+JACKD_ARGS="-R -P 70 -S -d alsa -d hw:pisound -r 48000 -p 128 -n 2"
