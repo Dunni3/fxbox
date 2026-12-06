@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 namespace fx {
 
-LiveProcessor::LiveProcessor() : current_(new Chain()) {}  // empty chain: straight through
+LiveProcessor::LiveProcessor() : current_(new Chain()) {  // empty chain: straight through
+  controlChain_ = current_;
+}
 
 LiveProcessor::~LiveProcessor() {
   delete current_;
@@ -18,6 +21,7 @@ void LiveProcessor::prepare(double sampleRate, int maxBlockSize) {
   sampleRate_ = sampleRate;
   maxBlock_ = std::max(1, maxBlockSize);
   current_->prepare(sampleRate_, maxBlock_, kChannels);
+  guard_.prepare(sampleRate_);
 }
 
 void LiveProcessor::openTap(const std::string& path) {
@@ -42,9 +46,49 @@ bool LiveProcessor::setChain(Chain chain, std::chrono::milliseconds timeout) {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  (void)next.release();  // the audio thread owns it now
+  controlChain_ = next.release();  // the audio thread owns it now
   delete retired_.exchange(nullptr, std::memory_order_acq_rel);
   return true;
+}
+
+bool LiveProcessor::setParams(const ParamChange* changes, int count) {
+  if (count <= 0) return true;
+  for (int i = 0; i < count; ++i) {
+    const ParamChange& c = changes[i];
+    if (c.slot < 0 || c.slot >= controlChain_->size()) throw std::out_of_range("chain slot");
+    if (c.param < 0 || c.param >= controlChain_->at(c.slot).numParams()) {
+      throw std::out_of_range("param index");
+    }
+  }
+  // Entries still queued always belong to the chain they were checked against:
+  // a chain is only replaced by the audio thread, which empties the queue at
+  // the start of every block, before it can switch.
+  const std::uint32_t tail = paramTail_.load(std::memory_order_relaxed);
+  const std::uint32_t used = tail - paramHead_.load(std::memory_order_acquire);
+  if (static_cast<std::uint32_t>(count) > kParamQueueSize - used) return false;
+  for (int i = 0; i < count; ++i) paramQueue_[(tail + i) % kParamQueueSize] = changes[i];
+  paramTail_.store(tail + static_cast<std::uint32_t>(count), std::memory_order_release);
+  return true;
+}
+
+void LiveProcessor::applyParamChanges() noexcept {
+  const std::uint32_t tail = paramTail_.load(std::memory_order_acquire);
+  std::uint32_t head = paramHead_.load(std::memory_order_relaxed);
+  if (head == tail) return;
+  for (; head != tail; ++head) {
+    const ParamChange& c = paramQueue_[head % kParamQueueSize];
+    current_->at(c.slot).setParam(c.param, c.value);  // a clamp and an atomic store
+  }
+  paramHead_.store(head, std::memory_order_release);
+}
+
+GuardStats LiveProcessor::guardStats() const noexcept {
+  GuardStats g;
+  g.ceilingDb = guard_.ceilingDb();
+  g.muted = guard_.tripped();
+  g.trips = guard_.trips();
+  g.limitedBlocks = guard_.limitedBlocks();
+  return g;
 }
 
 LiveStats LiveProcessor::stats() noexcept {
@@ -84,6 +128,7 @@ void LiveProcessor::process(const float* in, float* outL, float* outR, int numFr
 }
 
 void LiveProcessor::processChunk(const float* in, float* outL, float* outR, int n) noexcept {
+  applyParamChanges();  // before the chain reads its parameters for this block
   if (fade_ == Fade::kNone && pending_.load(std::memory_order_acquire) != nullptr) {
     fade_ = Fade::kOut;
     fadeLeft_ = kFadeFrames;
@@ -91,6 +136,7 @@ void LiveProcessor::processChunk(const float* in, float* outL, float* outR, int 
 
   float* ch[kChannels] = {outL, outR};
   current_->process(ch, kChannels, n);
+  bool switched = false;
 
   if (fade_ == Fade::kOut) {
     // Ramp the old chain down; anything after the ramp in this block is silent.
@@ -106,6 +152,7 @@ void LiveProcessor::processChunk(const float* in, float* outL, float* outR, int 
       if (Chain* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
         retired_.store(current_, std::memory_order_release);
         current_ = next;
+        switched = true;
         swapped_.store(true, std::memory_order_release);
         sumNs_ = 0;
         blockCount_ = 0;
@@ -122,6 +169,13 @@ void LiveProcessor::processChunk(const float* in, float* outL, float* outR, int 
     }
     if (fadeLeft_ == 0) fade_ = Fade::kNone;
   }
+
+  // Last stage, so the tap's "out" is what the converter gets.
+  guard_.process(ch, kChannels, n);
+  // A trip was the old chain's doing; the new one starts on the next block
+  // with clean state. (After the guard, not before: this block still holds
+  // the old chain's output, and NaN times a fade gain of zero is still NaN.)
+  if (switched) guard_.rearm();
 
   const float* tapCh[2] = {in, outL};
   tap_.write(tapCh, 2, n);  // does nothing if the tap isn't open

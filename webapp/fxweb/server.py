@@ -7,15 +7,20 @@
     PUT    /api/presets/{id}         save over an existing preset; reloads it if it's running
     DELETE /api/presets/{id}
     GET    /api/engine               what's loaded
+    GET    /api/engine/preset        the whole preset that is running, parameter changes included
     POST   /api/engine/load          {"preset_id": "x"} or {"preset": {...}, "preset_id": "x"?}
                                      (the second form auditions unsaved edits)
+    POST   /api/engine/params        {"slot": 0, "params": {"gain_db": -6}, "effect": "gain"?}
+                                     changes the running chain with no reload: what sliders send
+    POST   /api/engine/guard         {"ceiling_db": -12}: the output limiter's ceiling
     GET    /api/health               buffer, latency, DSP load, xruns, CPU temp
     /api/live/..., /api/recordings/...   live analysis + recording (fxweb/live/api.py)
     /api/latency/...                 round-trip latency measurement (fxweb/latency.py)
 
-Control latency doesn't matter here, so it's plain request/response; the UI
-polls /api/health every couple of seconds while it's visible. The one stream
-is the Live page's analysis frames (Server-Sent Events).
+It's plain request/response: preset loads can take a second, and a slider's
+/api/engine/params takes a few milliseconds, sent about 30 times a second while
+it moves. The UI polls /api/health every couple of seconds while it's visible.
+The one stream is the Live page's analysis frames (Server-Sent Events).
 """
 
 from __future__ import annotations
@@ -31,7 +36,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .catalog import REPO_ROOT, CatalogError, cpp_check_text, find_fxrender, load_catalog
-from .engine import Engine, EngineError, LoadedPreset, default_engine_socket, make_engine
+from .engine import (
+    GUARD_CEILING_RANGE, Engine, EngineError, LoadedPreset, default_engine_socket, make_engine,
+)
 from .latency import DEFAULT_DIR as DEFAULT_LATENCY_DIR
 from .latency import MODES as LATENCY_MODES
 from .latency import LatencyRunner, LatencyStore, add_latency_routes
@@ -40,7 +47,7 @@ from .live.hub import LiveHub
 from .live.recordings import RecordingStore
 from .live.sources import TapSource
 from .live.tap import default_tap_path
-from .presets import PresetError, PresetStore, parse_json
+from .presets import PresetError, PresetStore, parse_json, validate_param_update
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_PRESETS = REPO_ROOT / "presets"
@@ -182,6 +189,39 @@ def create_app(
         else:
             raise PresetError("give 'preset_id' or 'preset'")
         return {"engine": engine.name, "loaded": _loaded_dict(lp)}
+
+    @app.get("/api/engine/preset")
+    async def engine_preset():
+        lp = engine.loaded()
+        return {"engine": engine.name, "loaded": _loaded_dict(lp), "preset": lp.preset if lp else None}
+
+    @app.post("/api/engine/params")
+    async def engine_params(request: Request):
+        body = await body_json(request)
+        if not isinstance(body, dict):
+            raise PresetError("body must be a JSON object")
+        lp = engine.loaded()
+        if lp is None:
+            raise EngineError("no preset is loaded, so there are no parameters to set")
+        slot, params = body.get("slot"), body.get("params")
+        effect = validate_param_update(lp.preset, slot, params, store.catalog)
+        if body.get("effect") not in (None, effect):
+            raise PresetError(f"slot {slot} is '{effect}', not '{body['effect']}'")
+        # `effect` makes the engine re-check under its lock: the preset may be switched meanwhile.
+        lp = engine.set_params(slot, params, effect=effect)
+        if live is not None:
+            live.set_preset(lp.preset)
+        return {"engine": engine.name, "loaded": _loaded_dict(lp), "slot": slot,
+                "params": lp.preset["chain"][slot]["params"]}
+
+    @app.post("/api/engine/guard")
+    async def engine_guard(request: Request):
+        body = await body_json(request)
+        db = body.get("ceiling_db") if isinstance(body, dict) else None
+        lo, hi = GUARD_CEILING_RANGE
+        if isinstance(db, bool) or not isinstance(db, (int, float)) or not lo <= db <= hi:
+            raise PresetError(f"'ceiling_db' must be a number between {lo:g} and {hi:g}")
+        return {"engine": engine.name, "ceiling_db": engine.set_guard_ceiling(db)}
 
     def health_dict() -> dict:
         h = engine.health().to_dict()

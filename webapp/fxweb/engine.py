@@ -4,11 +4,13 @@ The UI and HTTP API only talk to `Engine`. `FakeEngine` remembers the loaded
 preset and makes up plausible health numbers (laptop, tests). `JackEngine`
 talks to the real one: `fxengine`, the JACK client in engine/tools/fxengine.cpp,
 a separate real-time process (the web server never runs audio itself). A new
-backend implements the same three methods and registers in `ENGINES`.
+backend implements the same methods and registers in `ENGINES`.
 
-Control latency doesn't matter (presets change between songs), so `load` may
-block for a second while the engine swaps chains or restarts at a new buffer
-size.
+Two ways to change the sound. `load` switches to a whole preset: control
+latency doesn't matter there (presets change between songs), so it may block
+for a second while the engine swaps chains or restarts at a new buffer size.
+`set_params` changes values of the running chain with no reload: what a slider
+sends, a few milliseconds per message.
 """
 
 from __future__ import annotations
@@ -22,15 +24,17 @@ import socket
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .presets import PresetError
+from .presets import PresetError, with_params
 from .system import cpu_temp_c
 
 SAMPLE_RATE = 48000
 CONVERTER_MS = 1.0  # rough ADC + DAC delay, see CLAUDE.md latency model
+GUARD_CEILING_DB = -1.0  # the output limiter's normal ceiling (fx/guard.h)
+GUARD_CEILING_RANGE = (-60.0, 0.0)
 
 
 def estimated_latency_ms(buffer_size: int, sample_rate: int = SAMPLE_RATE) -> float:
@@ -60,6 +64,13 @@ class Health:
     cpu_temp_c: float | None
     cpu_temp_simulated: bool
     uptime_s: float
+    # The engine's output guard: a limiter, and a trip that mutes the output when
+    # the chain produces NaN, Inf or a runaway level. Counts since the engine started.
+    limited_blocks: int = 0
+    guard_trips: int = 0
+    output_muted: bool = False
+    guard_latched: bool = False  # muted until a setting changes or a preset is loaded
+    guard_ceiling_db: float = GUARD_CEILING_DB
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,6 +86,20 @@ class Engine(abc.ABC):
     @abc.abstractmethod
     def load(self, preset: dict, preset_id: str | None, modified: bool = False) -> LoadedPreset:
         """Switch the engine to a validated preset. May glitch once if the buffer size changes."""
+
+    @abc.abstractmethod
+    def set_params(self, slot: int, params: dict, effect: str | None = None) -> LoadedPreset:
+        """Change values of one effect in the running chain, without a reload.
+
+        All values in `params` take effect together. The caller has validated them.
+        `effect`, if given, must be what the loaded preset has in that slot (the
+        preset may have been switched since the caller looked). The remembered
+        preset is updated and marked modified.
+        """
+
+    @abc.abstractmethod
+    def set_guard_ceiling(self, ceiling_db: float) -> float:
+        """Move the output limiter's ceiling (dBFS). A preset load puts it back."""
 
     @abc.abstractmethod
     def loaded(self) -> LoadedPreset | None:
@@ -98,6 +123,7 @@ class FakeEngine(Engine):
         self._xruns = 0
         self._xrun_chance = xrun_chance
         self._load_jitter = 0.0
+        self._ceiling_db = GUARD_CEILING_DB
 
     def load(self, preset: dict, preset_id: str | None, modified: bool = False) -> LoadedPreset:
         with self._lock:
@@ -108,7 +134,18 @@ class FakeEngine(Engine):
             )
             if old is not None and old.buffer_size != buf:
                 self._xruns += 1  # a buffer-size switch restarts the server: one glitch
+            self._ceiling_db = GUARD_CEILING_DB
             return self._loaded
+
+    def set_params(self, slot: int, params: dict, effect: str | None = None) -> LoadedPreset:
+        with self._lock:
+            self._loaded = _updated(self._loaded, slot, params, effect)
+            return self._loaded
+
+    def set_guard_ceiling(self, ceiling_db: float) -> float:
+        with self._lock:
+            self._ceiling_db = _clamp_ceiling(ceiling_db)
+            return self._ceiling_db
 
     def loaded(self) -> LoadedPreset | None:
         with self._lock:
@@ -146,7 +183,27 @@ class FakeEngine(Engine):
                 cpu_temp_c=round(temp, 1),
                 cpu_temp_simulated=simulated,
                 uptime_s=round(time.monotonic() - self._started, 1),
+                guard_ceiling_db=self._ceiling_db,
             )
+
+
+def _clamp_ceiling(ceiling_db: float) -> float:
+    lo, hi = GUARD_CEILING_RANGE
+    return min(hi, max(lo, float(ceiling_db)))
+
+
+def _updated(lp: LoadedPreset | None, slot: int, params: dict, effect: str | None) -> LoadedPreset:
+    """The remembered preset after a parameter change (a new object, marked modified)."""
+    if lp is None:
+        raise EngineError("no preset is loaded, so there are no parameters to set")
+    chain = lp.preset["chain"]
+    if not 0 <= slot < len(chain):
+        raise PresetError(f"no slot {slot}: the chain has {len(chain)} effect(s)")
+    if effect is not None and chain[slot]["effect"] != effect:
+        raise PresetError(
+            f"slot {slot} is '{chain[slot]['effect']}', not '{effect}': the loaded preset has changed"
+        )
+    return replace(lp, modified=True, preset=with_params(lp.preset, slot, params))
 
 
 def default_engine_socket() -> Path:
@@ -159,9 +216,9 @@ def default_engine_socket() -> Path:
 class JackEngine(Engine):
     """Client for `fxengine`: one JSON line each way per connection on a Unix socket.
 
-    The web app remembers what it loaded. If fxengine restarts (it then runs
-    its own start preset), the next health poll notices the new session and
-    loads the remembered preset again.
+    The web app remembers what it loaded, including every parameter change
+    since. If fxengine restarts (it then runs its own start preset), the next
+    health poll notices the new session and loads the remembered preset again.
     """
 
     name = "jack"
@@ -208,6 +265,28 @@ class JackEngine(Engine):
             )
             return self._loaded
 
+    def set_params(self, slot: int, params: dict, effect: str | None = None) -> LoadedPreset:
+        with self._lock:
+            updated = _updated(self._loaded, slot, params, effect)
+            # "session": the engine refuses if it has restarted since our load (it would
+            # be running its own start preset, with other effects in the slots).
+            reply = self._request(
+                {"cmd": "set", "slot": slot, "params": params, "session": self._session})
+            if not reply.get("ok"):
+                if reply.get("kind") != "session":
+                    error = str(reply.get("error", "the audio engine refused the values"))
+                    raise (PresetError if reply.get("kind") == "preset" else EngineError)(error)
+                self._send_load(updated.preset)  # restarted: put the whole preset back, new values in
+            self._loaded = updated
+            return self._loaded
+
+    def set_guard_ceiling(self, ceiling_db: float) -> float:
+        with self._lock:
+            reply = self._request({"cmd": "guard", "ceiling_db": _clamp_ceiling(ceiling_db)})
+            if not reply.get("ok"):
+                raise EngineError(str(reply.get("error", "the audio engine refused the ceiling")))
+            return float(reply["guard"]["ceiling_db"])
+
     def loaded(self) -> LoadedPreset | None:
         with self._lock:
             return self._loaded
@@ -239,12 +318,18 @@ class JackEngine(Engine):
             # DSP load: the slowest block since the last poll, as a share of
             # the block's deadline. Worst case, not average: that is what clicks.
             load = st["block_us_recent_max"] / (buf / rate * 1e6) * 100
+            guard = st.get("guard") or {}  # absent from an engine built before the guard
             return Health(
                 engine=self.name, running=True, sample_rate=rate, buffer_size=buf,
                 latency_ms=round(latency, 2), latency_measured=False,
                 dsp_load_pct=round(load, 1), xruns=self._xruns,
                 cpu_temp_c=None if temp is None else round(temp, 1), cpu_temp_simulated=False,
                 uptime_s=round(float(st["uptime_s"]), 1),
+                limited_blocks=int(guard.get("limited_blocks", 0)),
+                guard_trips=int(guard.get("trips", 0)),
+                output_muted=bool(guard.get("muted", False)),
+                guard_latched=bool(guard.get("latched", False)),
+                guard_ceiling_db=round(float(guard.get("ceiling_db", GUARD_CEILING_DB)), 2),
             )
 
 

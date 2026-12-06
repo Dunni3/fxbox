@@ -15,7 +15,28 @@
 // connection, one line each way.
 //   {"cmd": "status"}                    -> {"ok": true, "buffer_size": 128, "xruns": 0, ...}
 //   {"cmd": "load", "preset": {...}}     -> {"ok": true, "name": "...", ...}
-//   anything wrong                       -> {"ok": false, "error": "..."}
+//   {"cmd": "set", "slot": 0, "params": {"gain_db": -6}}
+//                                        -> {"ok": true, "slot": 0, "params": {"gain_db": -6.0}}
+//   {"cmd": "guard", "ceiling_db": -12}  -> {"ok": true, "guard": {...}}
+//   anything wrong                       -> {"ok": false, "error": "...", "kind": "..."}
+//
+// "set" changes parameters of the running chain with no reload and no fade:
+// what a slider sends. All values in one message take effect in the same
+// audio block. Validation is as strict as for a preset (unknown slot or
+// parameter, or a value outside the range, is an error and nothing is
+// changed). With "session" (the number "load" and "status" reply with) the
+// engine refuses the message if it has restarted since, with kind "session",
+// so a client never changes a chain it did not load.
+//
+// "guard" moves the output limiter's ceiling (dBFS, -60..0; -1 at start). A
+// "load" puts it back to -1.
+//
+// Output guard (fx/guard.h). When the chain produces NaN, Inf or a runaway
+// level the audio thread mutes the output. This thread notices within about
+// 50 ms, builds the chain again from the current settings (clean state) and
+// switches it in after a short hold. If that trips again within two seconds
+// the settings themselves are the cause: the output then stays muted until a
+// "set" or "load" changes them.
 //
 // Threads: JACK's real-time thread runs LiveProcessor::process() and nothing
 // else. Everything in this file other than the process callback (sockets,
@@ -39,6 +60,7 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -375,6 +397,8 @@ class ControlSocket {
 
 // ------------------------------------------------------------------ engine
 
+struct StaleSession {};  // a "set" meant for an earlier run of the engine
+
 class Engine {
  public:
   Engine(const Options& o, fx::LiveProcessor& proc, Backend& backend)
@@ -386,7 +410,8 @@ class Engine {
 
   // Returns a warning ("" if none). Throws on a preset the engine can't run.
   // mayResize: whether this load may change the server's buffer size.
-  std::string load(const fx::Preset& preset, bool mayResize = true) {
+  // resetCeiling: an explicit load also puts the guard's ceiling back to normal.
+  std::string load(const fx::Preset& preset, bool mayResize = true, bool resetCeiling = true) {
     fx::Chain chain = fx::buildChain(preset);
     std::string warning;
     // Grow the buffer before a (possibly heavier) chain goes in; shrink it
@@ -399,8 +424,10 @@ class Engine {
       throw std::runtime_error("the audio thread is not running; preset not loaded");
     }
     if (resize && !grow) warning = backend_.setBufferSize(preset.bufferSize);
-    presetName_ = preset.name;
-    presetBuffer_ = preset.bufferSize;
+    preset_ = preset;
+    if (resetCeiling) proc_.setGuardCeilingDb(fx::OutputGuard::kDefaultCeilingDb);
+    latched_ = false;
+    changedSinceTrip_ = true;
     ++loads_;
     std::printf("fxengine: loaded \"%s\" (buffer %d)%s%s\n", preset.name.c_str(),
                 backend_.bufferSize(), warning.empty() ? "" : " - ", warning.c_str());
@@ -423,10 +450,118 @@ class Engine {
               {"block_us_max", s.blockUsMax},
               {"block_us_recent_max", s.blockUsRecentMax},
               {"loads", loads_},
-              {"preset", loads_ ? json{{"name", presetName_}, {"buffer_size", presetBuffer_}}
-                                : json(nullptr)}};
+              {"sets", sets_},
+              {"preset", loads_ ? json{{"name", preset_.name}, {"buffer_size", preset_.bufferSize}}
+                                : json(nullptr)},
+              {"guard", guardJson()}};
     backend_.addStatus(j);
     return j;
+  }
+
+  json guardJson() const {
+    const fx::GuardStats g = proc_.guardStats();
+    return {{"ceiling_db", g.ceilingDb},
+            {"muted", g.muted},
+            {"latched", g.muted && latched_},  // muted until a "set" or "load"
+            {"trips", g.trips},
+            {"recoveries", recoveries_},
+            {"limited_blocks", g.limitedBlocks}};
+  }
+
+  // "set": new values for parameters of one effect in the running chain.
+  json setParams(const json& req) {
+    if (req.contains("session") && req["session"] != json(session_)) throw StaleSession();
+    if (!req.contains("slot") || !req["slot"].is_number_integer()) {
+      throw fx::PresetError("'set' needs an integer 'slot'");
+    }
+    const auto slot = req["slot"].get<std::int64_t>();
+    if (slot < 0 || slot >= proc_.chainSize()) {
+      throw fx::PresetError("no slot " + std::to_string(slot) + ": the chain has " +
+                            std::to_string(proc_.chainSize()) + " effect(s)");
+    }
+    if (!req.contains("params") || !req["params"].is_object() || req["params"].empty()) {
+      throw fx::PresetError("'set' needs a non-empty 'params' object");
+    }
+    const int s = static_cast<int>(slot);
+    const fx::Effect& effect = proc_.effect(s);
+    const std::string where = "slot " + std::to_string(s);
+    std::vector<fx::ParamChange> changes;
+    json applied = json::object();
+    for (const auto& [id, value] : req["params"].items()) {
+      const int idx = effect.paramIndex(id);
+      if (idx < 0) {
+        throw fx::PresetError(where + ": effect '" + effect.info().id + "' has no param '" + id + "'");
+      }
+      if (!value.is_number()) throw fx::PresetError(where + "." + id + " must be a number");
+      const fx::ParamSpec& spec = effect.info().params[static_cast<size_t>(idx)];
+      const float v = value.get<float>();
+      if (!(v >= spec.min && v <= spec.max)) {
+        std::ostringstream msg;
+        msg << where << "." << id << " = " << v << " is outside [" << spec.min << ", " << spec.max
+            << "]";
+        throw fx::PresetError(msg.str());
+      }
+      changes.push_back({s, idx, v});
+      applied[id] = v;
+    }
+    if (!proc_.setParams(changes.data(), static_cast<int>(changes.size()))) {
+      throw std::runtime_error("the audio thread is not running; parameters not set");
+    }
+    // Keep the preset we would rebuild the chain from in step with the chain.
+    for (const fx::ParamChange& c : changes) {
+      preset_.chain[static_cast<size_t>(s)].params[effect.info().params[static_cast<size_t>(c.param)].id] =
+          c.value;
+    }
+    changedSinceTrip_ = true;
+    ++sets_;
+    return {{"ok", true}, {"session", session_}, {"slot", s}, {"params", applied}};
+  }
+
+  json setGuard(const json& req) {
+    if (!req.contains("ceiling_db") || !req["ceiling_db"].is_number()) {
+      throw fx::PresetError("'guard' needs a number 'ceiling_db'");
+    }
+    const float db = req["ceiling_db"].get<float>();
+    if (!(db >= fx::OutputGuard::kMinCeilingDb && db <= fx::OutputGuard::kMaxCeilingDb)) {
+      throw fx::PresetError("'ceiling_db' must be between -60 and 0");
+    }
+    proc_.setGuardCeilingDb(db);
+    return {{"ok", true}, {"session", session_}, {"guard", guardJson()}};
+  }
+
+  // Called every turn of the control loop: reacts to a tripped output guard.
+  void service() {
+    if (!proc_.guardStats().muted) {
+      tripSeen_ = false;
+      return;
+    }
+    const auto now = Clock::now();
+    if (!tripSeen_) {
+      tripSeen_ = true;
+      tripAt_ = now;
+      changedSinceTrip_ = false;
+      // Tripping again right after a rebuild means the settings are the cause.
+      latched_ = recoveries_ > 0 && now - recoveredAt_ < kLatchWindow;
+      std::printf("fxengine: output guard tripped (%llu so far): output muted%s\n",
+                  static_cast<unsigned long long>(proc_.guardStats().trips),
+                  latched_ ? " until the settings change" : "");
+      std::fflush(stdout);
+    }
+    if (latched_ && !changedSinceTrip_) return;
+    if (now - tripAt_ < kTripHold) return;
+    try {
+      fx::Chain chain = fx::buildChain(preset_);  // same settings, clean state
+      if (!proc_.setChain(std::move(chain))) return;  // audio thread not running: try again later
+      recoveredAt_ = Clock::now();
+      latched_ = false;
+      ++recoveries_;
+      std::printf("fxengine: chain rebuilt after a guard trip; output back on\n");
+      std::fflush(stdout);
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "fxengine: cannot rebuild the chain after a guard trip: %s\n", e.what());
+      latched_ = true;
+      changedSinceTrip_ = false;
+    }
   }
 
   std::string handle(const std::string& line) {
@@ -445,7 +580,15 @@ class Engine {
         if (!warning.empty()) reply["warning"] = warning;
         return reply.dump();
       }
+      if (cmd == "set") return setParams(req).dump();
+      if (cmd == "guard") return setGuard(req).dump();
       throw std::runtime_error("unknown cmd '" + cmd + "'");
+    } catch (const StaleSession&) {
+      return json{{"ok", false},
+                  {"error", "the engine has restarted since this preset was loaded"},
+                  {"kind", "session"},
+                  {"session", session_}}
+          .dump();
     } catch (const fx::PresetError& e) {
       return json{{"ok", false}, {"error", e.what()}, {"kind", "preset"}}.dump();
     } catch (const std::exception& e) {
@@ -460,8 +603,18 @@ class Engine {
   Clock::time_point started_;
   std::uint64_t session_ = 0;
   std::uint64_t loads_ = 0;
-  std::string presetName_;
-  int presetBuffer_ = 0;
+  std::uint64_t sets_ = 0;
+  fx::Preset preset_;  // what the running chain was built from, with every "set" since
+
+  // Output-guard recovery (see the top of the file).
+  static constexpr auto kTripHold = std::chrono::milliseconds(300);  // silence before a rebuild
+  static constexpr auto kLatchWindow = std::chrono::seconds(2);
+  bool tripSeen_ = false;
+  bool latched_ = false;
+  bool changedSinceTrip_ = false;
+  Clock::time_point tripAt_{};
+  Clock::time_point recoveredAt_{};
+  std::uint64_t recoveries_ = 0;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -539,7 +692,8 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
 
     while (!g_stop && backend->alive()) {
-      control.serveOne(200, [&](const std::string& line) { return engine.handle(line); });
+      control.serveOne(50, [&](const std::string& line) { return engine.handle(line); });
+      engine.service();
     }
     const bool lostServer = !backend->alive();
     backend->stop();

@@ -422,7 +422,12 @@ TEST(tap_layout_and_wraparound) {
 // thread, feeding a constant 1.0 so the output shows the chain's gain directly.
 namespace {
 struct LiveRig {
-  explicit LiveRig(int block) : block_(block) { proc.prepare(kSr, 256); }
+  explicit LiveRig(int block) : block_(block) {
+    proc.prepare(kSr, 256);
+    // The rig's 1.0 is above the output guard's usual -1 dBFS ceiling. These
+    // tests are about the chain; the guard has its own in live_tests.cpp.
+    proc.setGuardCeilingDb(0.0f);
+  }
   ~LiveRig() { stop(); }
   void start() {
     running_ = true;
