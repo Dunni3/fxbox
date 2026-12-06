@@ -207,6 +207,16 @@ make webapp ENGINE=jack                                        # the web app
 - On the Pi all three start at boot as systemd services: see [Auto-start on the Pi](#auto-start-on-the-pi).
   The commands above are for running them by hand.
 
+#### Tuner page
+
+**Tuner** is a guitar tuner for a chosen tuning: Standard (E A D G B E), Open E (E B E G♯ B E) or
+Open D (D A D F♯ A D). Pluck a string and it shows which string of the tuning that is, how many
+cents it is off, and whether to tighten or loosen it; each string gets a tick once it has held
+within 3 cents. It follows whichever string is plucked, or tap a string to stay on it (useful when
+it is far off, as when changing tuning). The pitch comes from the same stream as the Live page, so
+it needs live analysis switched on. Tunings are the `TUNINGS` table at the top of
+`webapp/fxweb/static/tuner.js`: one line each, low string to high.
+
 #### Live page and recording
 
 **Live** shows what the box hears, about 30 times a second: level meters with clip lights and

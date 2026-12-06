@@ -14,6 +14,7 @@
     <a class="brand" href="#/">FX Box</a>
     <nav class="tabs" aria-label="Pages">
       <a href="#/" data-tab="list">Presets</a>
+      <a href="#/tuner" data-tab="tuner">Tuner</a>
       <a href="#/live" data-tab="live">Live</a>
       <a href="#/takes" data-tab="takes">Takes</a>
       <a href="#/latency" data-tab="latency">Latency</a>
@@ -83,6 +84,37 @@
         <button type="button" id="saveas-btn" class="btn ghost">Save as…</button>
         <button type="button" id="save-btn" class="btn primary">Save</button>
       </div>
+    </section>
+
+    <section id="view-tuner" class="view tn-page" hidden>
+      <div class="section-head">
+        <h1>Tuner</h1>
+        <span id="tn-state" class="live-state"><i></i><span>…</span></span>
+      </div>
+      <div id="tn-tunings" class="tn-tunings" role="radiogroup" aria-label="Tuning"></div>
+      <p id="tn-about" class="cap tn-about"></p>
+
+      <div id="tn-blocked" class="lat-card tn-blocked" hidden>
+        <p id="tn-blocked-text"></p>
+        <button type="button" id="tn-resume" class="btn primary">Start listening</button>
+      </div>
+
+      <div id="tn-card" class="tn-card stale">
+        <div id="tn-string" class="eyebrow">Pluck one string</div>
+        <div class="tuner-note"><span id="tn-name">–</span><sub id="tn-oct"></sub></div>
+        <div class="tuner-scale" aria-hidden="true">
+          <div class="tuner-zone"></div>
+          <div id="tn-needle" class="tuner-needle" hidden></div>
+          <span style="left:0">−50</span><span style="left:25%">−25</span><span style="left:50%">0</span><span style="left:75%">+25</span><span style="left:100%">+50</span>
+        </div>
+        <div id="tn-advice" class="tn-advice" role="status"></div>
+        <div class="tuner-read"><span id="tn-cents">—</span> · <span id="tn-hz">— Hz</span> <span id="tn-target"></span></div>
+      </div>
+
+      <div id="tn-strings" class="tn-strings" role="group" aria-label="Strings, thickest to thinnest"></div>
+      <p id="tn-mode" class="cap"></p>
+      <p id="tn-note" class="note">100 cents is one semitone, the step from one fret to the next. The scale shows 50 cents
+        either side; further off than that, the needle sits at the end.</p>
     </section>
 
     <section id="view-live" class="view live" hidden>
@@ -387,6 +419,7 @@
 
   <script src="app.js"></script>
   <script src="live.js"></script>
+  <script src="tuner.js"></script>
   <script src="latency.js"></script>
 </body>
 </html>
