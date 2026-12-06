@@ -26,6 +26,9 @@ struct ParamSpec {
   float max = 1.0f;
   float def = 0.0f;
   std::string unit;  // "dB", "ms", "%", "Hz", or ""
+  // Hints for a UI drawing a slider. Presets and validation ignore them.
+  std::string scale = "linear";  // "linear" or "log" (log: equal ratios feel like equal steps)
+  float step = 0.0f;             // 0 = continuous; otherwise the slider's step (1 = whole numbers)
 };
 
 struct EffectInfo {

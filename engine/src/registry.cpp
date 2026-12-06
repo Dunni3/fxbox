@@ -9,6 +9,22 @@ const std::vector<Registration>& registry() {
       gainRegistration(),
       delayRegistration(),
       biquadRegistration(),
+      lowpassRegistration(),
+      highpassRegistration(),
+      bandpassRegistration(),
+      notchRegistration(),
+      peakRegistration(),
+      lowshelfRegistration(),
+      highshelfRegistration(),
+      allpassRegistration(),
+      onepoleLowpassRegistration(),
+      onepoleHighpassRegistration(),
+      butterLowpassRegistration(),
+      butterHighpassRegistration(),
+      svfRegistration(),
+      combFeedforwardRegistration(),
+      combFeedbackRegistration(),
+      firRegistration(),
   };
   return all;
 }
