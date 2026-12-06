@@ -24,10 +24,12 @@ def test_catalog(client):
     assert {"id", "min", "max", "default", "unit", "name"} <= set(gain["params"][0])
 
 
-def test_list_presets(client):
+def test_list_presets(client, presets_dir):
     data = client.get("/api/presets").json()
     ids = [p["id"] for p in data["presets"]]
-    assert set(ids) == {"clean", "long_echo", "slapback"}
+    # Every file in presets/ is listed, whatever the repo ships; these three always exist.
+    assert sorted(ids) == sorted(f.stem for f in presets_dir.glob("*.json"))
+    assert {"clean", "long_echo", "slapback"} <= set(ids)
     assert all(p["valid"] for p in data["presets"])
     assert data["loaded"]["id"] == "clean"  # loaded at startup
 
