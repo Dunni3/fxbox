@@ -52,21 +52,25 @@ function stepFor(spec) {
   const span = spec.max - spec.min;
   return span > 50 ? 1 : span > 5 ? 0.1 : 0.01;
 }
-function decimals(step) { return step >= 1 ? 0 : step >= 0.1 ? 1 : 2; }
+function decimals(step) { return Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)); }
 function roundTo(v, step) { const d = decimals(step); return Number(v.toFixed(d)); }
 function fmtNum(v) { return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(6))); }
 
 // How a slider's position maps to a parameter's value. Frequencies get a logarithmic
 // scale, because pitch is: each octave (a doubling in Hz) takes the same distance, so
-// 100 to 200 Hz gets as much room as 5 to 10 kHz. Everything else is linear.
-function sliderScale(spec, lo = spec.min, hi = spec.max) {
-  if (spec.unit === "Hz" && lo > 0) {
+// 100 to 200 Hz gets as much room as 5 to 10 kHz. Everything else is linear. The
+// catalog may say so itself ("scale": "log" or "linear", "step"); without that hint,
+// the unit decides. lo/hi narrow the slider to part of the range (typed values may
+// still use all of it).
+function sliderScale(spec, lo = spec.min, hi = spec.max, step = 0) {
+  const log = spec.scale ? spec.scale === "log" : spec.unit === "Hz";
+  if (log && lo > 0) {
     const a = Math.log(lo), b = Math.log(hi), N = 1000;
     return { log: true, min: 0, max: N, step: 1,
       toValue: (pos) => Math.min(hi, Math.max(lo, Number(Math.exp(a + (b - a) * pos / N).toPrecision(3)))),
       toPos: (v) => (Math.log(Math.min(hi, Math.max(lo, v))) - a) / (b - a) * N };
   }
-  const step = stepFor({ min: lo, max: hi });
+  step = step || spec.step || stepFor({ min: lo, max: hi });
   return { log: false, min: lo, max: hi, step, toValue: (pos) => roundTo(pos, step), toPos: (v) => v };
 }
 
@@ -517,9 +521,9 @@ async function deletePreset() {
 
 let currentView = null;
 function show(view) {
-  for (const v of ["list", "edit", "live", "takes", "latency"]) $(`#view-${v}`).hidden = view !== v;
+  for (const v of ["list", "edit", "live", "takes", "latency", "lab"]) $(`#view-${v}`).hidden = view !== v;
   document.body.classList.toggle("editing", view === "edit");
-  document.body.classList.toggle("compact", view === "live" || view === "takes" || view === "latency");
+  document.body.classList.toggle("compact", ["live", "takes", "latency", "lab"].includes(view));
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.classList.toggle("on", a.dataset.tab === view || (view === "edit" && a.dataset.tab === "list")));
   if (view !== currentView) window.scrollTo(0, 0);
@@ -554,6 +558,8 @@ async function route() {
       show("takes");
     } else if (location.hash === "#/latency") {
       show("latency");
+    } else if (location.hash === "#/lab") {
+      show("lab");
     } else if (location.hash === "#/new") {
       openEditor(null, { format: 1, name: "New preset", description: "", buffer_size: 128,
         chain: [{ effect: "gain", params: {} }].filter((s) => state.effects[s.effect]) });
@@ -573,6 +579,7 @@ async function route() {
 async function init() {
   state.catalog = await api("GET", "/api/catalog");
   for (const e of state.catalog.effects) state.effects[e.id] = e;
+  document.dispatchEvent(new CustomEvent("fx:catalog"));
   $("#add-effect").replaceChildren(...state.catalog.effects.map((e) => el("option", { value: e.id, textContent: e.name })));
 
   $("#f-name").addEventListener("input", () => markDirty());

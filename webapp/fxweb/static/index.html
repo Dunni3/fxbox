@@ -17,6 +17,7 @@
       <a href="#/live" data-tab="live">Live</a>
       <a href="#/takes" data-tab="takes">Takes</a>
       <a href="#/latency" data-tab="latency">Latency</a>
+      <a href="#/lab" data-tab="lab">Lab</a>
     </nav>
     <a id="rec-pill" class="rec-pill" href="#/live" hidden title="Recording: open the Live page">● REC <span></span></a>
     <span id="engine-badge" class="badge" title="Engine backend">…</span>
@@ -354,6 +355,88 @@
           missed audio deadlines (clicks) logged during the measurement.</p>
       </div>
     </section>
+
+    <section id="view-lab" class="view lab" hidden>
+      <div class="section-head">
+        <h1>Biquad lab</h1>
+        <span id="lab-live" class="chip live" hidden title="The sliders change the running filter as you move them">live</span>
+      </div>
+      <p class="lat-intro">A biquad filter makes every output sample from five numbers: three weigh
+        the newest input samples, two weigh its own previous outputs. Move the numbers and play: the
+        guitar runs through the result.
+        <a href="/explainers/filters-and-frequencies.html" target="_blank" rel="noopener">What a filter is</a></p>
+
+      <p id="lab-missing" class="note bad-note" hidden>This build of the engine has no “biquad” effect,
+        so the lab has nothing to drive. Rebuild the engine from a version that has it.</p>
+
+      <div class="lat-card" id="lab-start-card" hidden>
+        <h2>Start the lab</h2>
+        <p id="lab-start-what"></p>
+        <p class="cap">While the lab runs, the output is capped at −12 dBFS, because careless numbers
+          can make a filter very loud. Loading any preset ends the lab and lifts the cap.</p>
+        <button type="button" id="lab-start" class="btn primary wide-btn">Start the lab</button>
+      </div>
+
+      <div id="lab-body" hidden>
+        <p id="lab-fake-note" class="note" hidden>Fake engine: nothing is heard. The measured line
+          comes from a simulated guitar played through the real filter code.</p>
+        <p id="lab-chain-note" class="note" hidden></p>
+
+        <div class="lat-card lab-eq">
+          <div class="lab-eq-head">
+            <div class="eyebrow">Each output sample</div>
+            <span id="lab-stability" class="chip live">stable</span>
+          </div>
+          <code id="lab-equation" class="lab-equation">y[n] = …</code>
+          <p class="cap">x is the input (the guitar), y is the output (to the amp), and [n−1] means
+            “one sample ago”: 1/48 000 of a second.</p>
+        </div>
+
+        <article class="panel">
+          <h2>Response <small>how much louder or quieter each frequency comes out</small></h2>
+          <canvas id="cv-lab-response" class="cv tall"></canvas>
+          <div class="legend">
+            <span style="--c: var(--accent)">theory, from the five numbers</span>
+            <span style="--c: var(--ch1)">measured, output ÷ input</span>
+          </div>
+          <p class="cap" id="lab-peak"></p>
+          <p class="cap" id="lab-measured"></p>
+        </article>
+
+        <article class="panel">
+          <h2>The five numbers <small>y[n] is the sum of these five products</small></h2>
+          <div id="lab-terms" class="lab-terms"></div>
+          <div class="lab-actions">
+            <button type="button" id="lab-reset" class="btn small">Reset to pass-through</button>
+            <select id="lab-example" class="lab-example" aria-label="Load example numbers"></select>
+          </div>
+          <p class="cap">Sliders cover −2 to 2 in steps of 0.001; − and + move one step. Typed
+            values can go further (b up to ±32).</p>
+        </article>
+
+        <article class="panel">
+          <h2>Stability <small>where a1 and a2 are: drag the dot</small></h2>
+          <canvas id="cv-lab-triangle" class="cv lab-triangle"></canvas>
+          <p class="cap" id="lab-poles"></p>
+          <p class="cap">a1 and a2 feed the output back into itself. Inside the green triangle the
+            feedback dies away. Outside it the feedback grows by itself: the filter is unstable.
+            Near the edges it is stable but takes long to settle and can be very loud.</p>
+          <label class="lab-switch">
+            <input type="checkbox" id="lab-unstable">
+            <span><b>Allow unstable</b>
+              <small>Let the dot leave the triangle, to hear what instability is</small></span>
+          </label>
+          <p id="lab-unstable-note" class="note bad-note" hidden>Turn the amp down first. An unstable
+            filter makes a loud tone or roar by itself, with no playing. The engine's limiter holds
+            it at the cap below (at most −12 dBFS while this is on), which is still loud. Bring the
+            dot back inside, or reset, to stop it.</p>
+          <label class="lab-cap">
+            <span>Loudest the output may get</span>
+            <select id="lab-ceiling" aria-label="Output cap"></select>
+          </label>
+        </article>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -393,5 +476,6 @@
   <script src="app.js"></script>
   <script src="live.js"></script>
   <script src="latency.js"></script>
+  <script src="lab.js"></script>
 </body>
 </html>
