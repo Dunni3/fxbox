@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "Telephone",
+  "description": "Only 300 Hz to 3.4 kHz gets through, the band of an old phone line: a steep high-pass and a steep low-pass in series. For hearing what a band-pass does.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "butter_highpass", "params": {"freq_hz": 300, "order": 4}},
+    {"effect": "butter_lowpass", "params": {"freq_hz": 3400, "order": 4}}
+  ]
+}

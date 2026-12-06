@@ -176,7 +176,9 @@ json effectCatalogJson() {
                         {"min", ps.min},
                         {"max", ps.max},
                         {"default", ps.def},
-                        {"unit", ps.unit}});
+                        {"unit", ps.unit},
+                        {"scale", ps.scale},
+                        {"step", ps.step}});
     }
     effects.push_back({{"id", r.info.id},
                        {"name", r.info.name},

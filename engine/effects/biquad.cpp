@@ -26,13 +26,14 @@
 // effects compute their coefficients in double and do not have this limit.
 #include "effects.h"
 #include "fx/biquad.h"
+#include "fx/filter_effect.h"
 
 namespace fx {
 namespace {
 
 constexpr int kMaxDeferBlocks = 2;
 
-class Biquad final : public Effect {
+class Biquad final : public FilterEffect {
  public:
   enum Param { kB0, kB1, kB2, kA1, kA2, kNumParams };
 
@@ -53,7 +54,7 @@ class Biquad final : public Effect {
              {"a2", "a2 (output 2 samples ago)", -1.0f, 1.0f, 0.0f, ""}}};
   }
 
-  Biquad() : Effect(makeInfo()) {}
+  Biquad() : FilterEffect(makeInfo()) {}
 
   void prepare(double sampleRate, int, int numChannels) override {
     section_.prepare(sampleRate, numChannels);
@@ -83,6 +84,10 @@ class Biquad final : public Effect {
       deferred_ = 0;
     }
     section_.process(ch, numChannels, numFrames);
+  }
+
+  FilterDescription describe(double) const override {
+    return {{sectionOf(toCoeffs(readParams()))}};
   }
 
  private:

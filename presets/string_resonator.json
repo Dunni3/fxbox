@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "String resonator (A)",
+  "description": "A feedback comb tuned to 110 Hz (the open A string, 9.09 ms): it rings in sympathy whenever you play an A or a note that shares its overtones, like an extra drone string. Turned down 14 dB because its peaks are 16 dB tall.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "gain", "params": {"gain_db": -14}},
+    {"effect": "comb_fb", "params": {"delay_ms": 9.0909, "feedback": 85}}
+  ]
+}

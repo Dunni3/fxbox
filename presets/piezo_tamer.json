@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "name": "Piezo tamer",
+  "description": "Softens the hard, scratchy edge of an under-saddle pickup: a broad dip around 1.5 kHz and a gentle 6 dB per octave roll-off above 7 kHz, like turning a tone knob down a little.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "butter_highpass", "params": {"freq_hz": 60, "order": 2}},
+    {"effect": "peak", "params": {"freq_hz": 1500, "q": 0.9, "gain_db": -4}},
+    {"effect": "onepole_lowpass", "params": {"freq_hz": 7000}}
+  ]
+}

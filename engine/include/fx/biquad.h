@@ -12,10 +12,17 @@
 //   - its state is literally the last two inputs and the last two outputs, so
 //     it matches the equation above and tolerates coefficient changes well;
 //   - when the target coefficients change it moves to them in a straight line
-//     over kFilterRampSeconds, a fixed time that does not depend on the block
-//     size, so a slider move never clicks. The stable region of (a1, a2) is a
-//     triangle, which is convex: a straight line between two stable settings
-//     stays stable;
+//     over kFilterRampSeconds (or a length the caller gives), a fixed time
+//     that does not depend on the block size, so a change never clicks. The
+//     stable region of (a1, a2) is a triangle, which is convex: a straight
+//     line between two stable settings stays stable.
+//     Stable is not the same as well behaved, though. The top edge of the
+//     triangle is the unit circle, and low-frequency filters live in its
+//     corner, so the straight line from a 100 Hz filter to a 10 kHz filter
+//     runs along that edge, through filters that ring loudly at every
+//     frequency in between. Effects with a frequency setting therefore glide
+//     the setting and re-run the recipe every few samples (see fx/smooth.h),
+//     and use the straight line only between those closely spaced designs;
 //   - the recursion state is limited to ±kBiquadStateLimit and never holds
 //     NaN/Inf, so an unstable setting gives a bounded (very loud) signal that
 //     recovers by itself once the coefficients are stable again.
@@ -85,20 +92,23 @@ class BiquadSection {
     std::fill(state_.begin(), state_.end(), State{});
   }
 
-  // Audio thread: glide from wherever the coefficients are now to `c`.
-  void setTarget(const BiquadCoeffs& c) noexcept {
+  // Audio thread: glide from wherever the coefficients are now to `c`, over
+  // the standard ramp time or over exactly `rampSamples` samples.
+  void setTarget(const BiquadCoeffs& c) noexcept { setTarget(c, rampLen_); }
+  void setTarget(const BiquadCoeffs& c, int rampSamples) noexcept {
     target_ = c;
-    if (c == cur_) {
+    if (c == cur_ || rampSamples <= 0) {
+      cur_ = c;
       remaining_ = 0;
       return;
     }
-    const double inv = 1.0 / static_cast<double>(rampLen_);
+    const double inv = 1.0 / static_cast<double>(rampSamples);
     step_.b0 = (c.b0 - cur_.b0) * inv;
     step_.b1 = (c.b1 - cur_.b1) * inv;
     step_.b2 = (c.b2 - cur_.b2) * inv;
     step_.a1 = (c.a1 - cur_.a1) * inv;
     step_.a2 = (c.a2 - cur_.a2) * inv;
-    remaining_ = rampLen_;
+    remaining_ = rampSamples;
   }
 
   const BiquadCoeffs& target() const noexcept { return target_; }
@@ -114,23 +124,29 @@ class BiquadSection {
   }
 
   // Audio thread: for a skipped (idle) section, keep the history equal to
-  // what processing would have left: the last two samples of each channel.
-  void follow(const float* const* ch, int numChannels, int numFrames) noexcept {
+  // what processing would have left: the last two samples of each channel
+  // in frames [offset, offset + numFrames).
+  void follow(const float* const* ch, int numChannels, int offset, int numFrames) noexcept {
     const int nch = std::min(numChannels, static_cast<int>(state_.size()));
     for (int c = 0; c < nch; ++c) {
       State& s = state_[static_cast<size_t>(c)];
+      const float* x = ch[c] + offset;
       if (numFrames >= 2) {
-        s.x1 = s.y1 = ch[c][numFrames - 1];
-        s.x2 = s.y2 = ch[c][numFrames - 2];
+        s.x1 = s.y1 = x[numFrames - 1];
+        s.x2 = s.y2 = x[numFrames - 2];
       } else if (numFrames == 1) {
         s.x2 = s.y2 = s.x1;
-        s.x1 = s.y1 = ch[c][0];
+        s.x1 = s.y1 = x[0];
       }
     }
   }
 
-  // Audio thread: filter in place.
+  // Audio thread: filter in place, the whole block or frames
+  // [offset, offset + numFrames) of it.
   void process(float* const* ch, int numChannels, int numFrames) noexcept {
+    process(ch, numChannels, 0, numFrames);
+  }
+  void process(float* const* ch, int numChannels, int offset, int numFrames) noexcept {
     if (numFrames <= 0) return;
     const int nch = std::min(numChannels, static_cast<int>(state_.size()));
     const int rampN = std::min(numFrames, remaining_);
@@ -139,7 +155,7 @@ class BiquadSection {
     for (int c = 0; c < nch; ++c) {
       State s = state_[static_cast<size_t>(c)];
       BiquadCoeffs k = cur_;
-      float* x = ch[c];
+      float* x = ch[c] + offset;
       int i = 0;
       for (; i < rampN; ++i) {
         k.b0 += step_.b0;

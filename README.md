@@ -59,6 +59,8 @@ the web app also serves them at `/explainers/`.
 |------|----------------|
 | [what-is-a-sample](explainers/what-is-a-sample.html) | What one sample is, and how five numbers become a different gain at every frequency |
 | [filters-and-frequencies](explainers/filters-and-frequencies.html) | How filter arithmetic picks which frequencies get louder: the biquad, poles and zeros, a playground with audio |
+| [biquad](explainers/biquad.html) | The five numbers of a biquad: what two old inputs and two old outputs do, which numbers are stable, and what the engine does when they change |
+| [filter-types](explainers/filter-types.html) | The filter effects in the box: what each does to an acoustic guitar, when to reach for it, and the ones that are not a biquad (one-pole, Butterworth, state-variable, comb, FIR) |
 | [feedback-unrolled](explainers/feedback-unrolled.html) | Recursion unrolled into an impulse response, and its link to the frequency response through Fourier |
 | [latency](explainers/latency.html) | Where the milliseconds go, and why clicks are missed deadlines, not slow maths |
 | [effects-compute-cost](explainers/effects-compute-cost.html) | How much arithmetic each effect costs, against what the Pi 5 can do |
@@ -386,6 +388,105 @@ If the Pi can't join home Wi-Fi within ~40 s of booting, it starts its own Wi-Fi
 
 Rules for `process()`: no allocation, locks, logging, exceptions or I/O; read each parameter
 once per block; output must not depend on block size.
+
+### Filter effects
+
+Seventeen effects, each also a row of `fxrender --list-effects`. What they do to the sound and
+when to use them is in [explainers/filter-types.html](explainers/filter-types.html); the loop
+most of them share is in [explainers/biquad.html](explainers/biquad.html).
+
+| Effect id | Parameters | What it is |
+|---|---|---|
+| `biquad` | `b0 b1 b2 a1 a2` | The raw five numbers: `y[n] = b0·x[n] + b1·x[n−1] + b2·x[n−2] − a1·y[n−1] − a2·y[n−2]`. `b0 = 1`, rest 0 is pass-through. |
+| `lowpass` `highpass` `bandpass` `notch` `allpass` | `freq_hz` `q` | One biquad from the RBJ Audio EQ Cookbook recipes. |
+| `peak` `lowshelf` `highshelf` | `freq_hz` `q` `gain_db` | The cookbook's bell and shelves (shelf `q` 0.707 = slope S 1). |
+| `onepole_lowpass` `onepole_highpass` | `freq_hz` | First order, 6 dB per octave. |
+| `butter_lowpass` `butter_highpass` | `freq_hz` `order` (1–8) | Butterworth: up to four biquads in series, 6·order dB per octave. |
+| `svf` | `freq_hz` `q` `low` `band` `high` (±100 %) | Trapezoidal state-variable filter; the three outputs are mixed by the three levels. |
+| `comb_ff` `comb_fb` | `delay_ms` (0.05–50) and `feedforward` (±100 %) or `feedback` (±98 %) | The signal plus a delayed copy of the input, or of the output. Fractional delay. |
+| `fir` | `h0` … `h31` | 32 raw taps, no feedback. `h0 = 1`, rest 0 is pass-through. |
+
+Where the code is:
+
+```
+engine/include/fx/biquad.h         BiquadCoeffs, the stability test, BiquadSection (the loop, its glide and its state limit)
+engine/include/fx/filter_design.h  Every recipe as a pure function: settings in, numbers out
+engine/include/fx/filter_effect.h  FilterEffect: an Effect that can also describe itself as sections of b and a lists
+engine/include/fx/smooth.h         Glides: RampSet, forEachGlideChunk, DampedGlide (delay times)
+engine/include/fx/fir.h            FirLine: the FIR delay line and dot product
+engine/include/fx/response.h       responseJson(): coefficients + frequency response of an effect or preset
+engine/effects/                    biquad.cpp rbj_filters.cpp butterworth.cpp svf.cpp comb.cpp fir.cpp
+engine/tests/filter_*.cpp          The fxfiltertests program (also run by `make test`)
+harness/fxharness/effects.py       Per-effect profiler (fx-effects)
+harness/check_explainers.js        Checks the two explainers' JavaScript against the engine (needs node)
+```
+
+**Looking at a filter.** `fxrender --response` prints, as JSON, each effect's sections (the `b`
+and `a` lists it would run), whether they are stable, and the gain at log-spaced frequencies. It
+computes the response twice: from the sections (`gain_db`) and by sending a click through the
+real `process()` and transforming what comes out (`measured.gain_db`), so a mismatch between the
+two means the effect does not do what it says.
+
+```
+./build/fxrender --response --effect peak --param freq_hz=1000 --param q=1 --param gain_db=6
+./build/fxrender --response --preset presets/acoustic_eq.json --points 64 --fmin 20 --fmax 20000
+```
+
+**Settings that change while playing.** Every filter glides to new settings over 20 ms
+(`kFilterRampSeconds`), independent of the block size. The recipe effects glide the *settings*
+(frequency and Q in ratios, gain in dB) and re-run the recipe every 32 samples during the glide,
+with a straight line only between those close designs. A straight line between two distant sets
+of biquad numbers passes through resonant filters, which is why the settings are glided and not
+the numbers; it also means a filter is redesigned on the audio thread during a glide (a few
+`sin`/`cos`/`tan` calls per 32 samples; the "moving" columns below are that cost). The raw
+`biquad` effect waits until its five parameters read the same in two consecutive blocks (at most
+two blocks) before adopting them, because a half-written set can be unstable. `BiquadSection`
+keeps its state within ±64 and clears a NaN, so even an unstable setting stays bounded.
+
+The raw `biquad` parameters are 32-bit floats: accurate to 0.05 dB for filters at 82 Hz and above
+with Q up to 10, and visibly off for very low, very sharp ones (2.2 dB for a 20 Hz peak at Q 30).
+The recipe effects compute in double and do not have this limit.
+
+**Tests.** `filter_generic_tests.cpp` runs against every registered `FilterEffect` without
+being told about it: the described response must equal the measured one, the whole parameter
+range must stay stable and finite, a parameter sweep must not click, wild parameter changes must
+leave no damage, `process()` must not allocate, tails must decay to exact zero, and the output
+must not depend on the block size. `filter_family_tests.cpp` checks each family against facts
+that do not come from the code (−3 dB at the cutoff, 6·order dB per octave, a notch's depth, a
+boost followed by an equal cut cancelling, the textbook table of Butterworth Qs).
+
+**Adding a filter.** Derive from `fx::FilterEffect`, put the maths in `filter_design.h` as a
+pure function, implement `describe()` so the generic tests can check you, and glide settings
+with `forEachGlideChunk`. `ParamSpec` has two optional fields for sliders: `scale` (`"linear"`
+or `"log"`) and `step` (0 = continuous); both appear in `--list-effects`.
+
+**Cost.** `fxrender --modulate N` moves every parameter every N blocks while timing, and reports
+`repeatable_max_us` (each block's fastest of the timed passes, then the worst block) next to
+`max_us`. `uv run fx-effects` (or `PYTHONPATH=harness python3 -m fxharness.effects` on the Pi,
+standard library only) profiles every effect alone, still and moving, over every test signal
+including silence. On the Pi 5 (2026-12-06, cooler on, 49–53 °C, not throttled, at `nice 10`
+while the live engine ran), repeatable worst block in microseconds, 2 channels:
+
+| effect | 32 still | 32 moving | 64 still | 64 moving | 128 still | 128 moving | 256 still | 256 moving |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| biquad | 0.4 | 0.7 | 0.6 | 1.1 | 1.2 | 1.8 | 2.3 | 3.4 |
+| lowpass, highpass, bandpass, notch, allpass | 0.4 | 0.6 | 0.6 | 1.1 | 1.2 | 1.7 | 2.4 | 3.3 |
+| peak | 0.4 | 0.5 | 0.6 | 1.0 | 1.2 | 1.8 | 2.4 | 3.5 |
+| lowshelf | 0.4 | 0.5 | 0.6 | 1.0 | 1.2 | 1.9 | 3.0 | 4.5 |
+| highshelf | 0.4 | 0.5 | 0.6 | 1.0 | 1.2 | 1.8 | 2.4 | 3.6 |
+| onepole_lowpass | 0.4 | 0.5 | 0.6 | 0.9 | 1.6 | 1.7 | 2.3 | 3.3 |
+| onepole_highpass | 0.4 | 0.5 | 0.6 | 0.9 | 1.2 | 1.7 | 2.3 | 3.3 |
+| butter_lowpass, butter_highpass (order 8) | 1.3 | 1.9 | 2.4 | 3.6 | 4.7 | 6.9 | 9.2 | 13.3 |
+| svf | 0.6 | 1.0 | 1.0 | 1.8 | 2.0 | 4.5 | 3.9 | 6.7 |
+| comb_ff, comb_fb (50 ms) | 0.2 | 0.6 | 0.4 | 1.2 | 0.7 | 2.4 | 1.3 | 4.6 |
+| fir | 1.3 | 1.6 | 2.0 | 3.1 | 4.0 | 6.0 | 7.8 | 11.9 |
+
+The budget is 667, 1333, 2667 and 5333 µs, so the most expensive cell is 0.3 % of its block.
+Silence and decaying tails cost the same as loud signals (within 2 % at 128 samples): no denormal
+slowdown.
+These are computation times at ordinary priority; the slowest single block seen in the same run
+was 2.7 ms, an interruption by the operating system, which is what the wake-up measurement of M3
+is for.
 
 ### Profiling numbers
 

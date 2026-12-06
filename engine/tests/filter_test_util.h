@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "fx/effect.h"
+#include "fx/filter_effect.h"
 #include "fx/registry.h"
 
 namespace ft {
@@ -138,13 +139,16 @@ inline std::vector<float> impulseResponse(fx::Effect& e, int frames, int block =
   return h;
 }
 
-// Complex gain at one frequency, measured from an impulse response.
+// Complex gain at one frequency, measured from an impulse response: the sum
+// of h[n]·e^(−jwn), written out as a plain loop so it is easy to trust.
 inline std::complex<double> dftAt(const std::vector<float>& h, double freqHz) {
   const double w = 2.0 * kPi * freqHz / kSr;
-  // Goertzel-free and slow on purpose: easy to trust.
-  std::complex<double> acc = 0.0;
+  const std::complex<double> rot = std::polar(1.0, -w);
+  std::complex<double> acc = 0.0, phasor = 1.0;
   for (size_t n = 0; n < h.size(); ++n) {
-    acc += static_cast<double>(h[n]) * std::polar(1.0, -w * static_cast<double>(n));
+    acc += static_cast<double>(h[n]) * phasor;
+    phasor *= rot;
+    if ((n & 1023) == 1023) phasor /= std::abs(phasor);  // keep it on the unit circle
   }
   return acc;
 }
@@ -181,6 +185,43 @@ inline double maxKink(const std::vector<float>& y, size_t from = 2) {
     worst = std::max(worst, std::fabs(d2));
   }
   return worst;
+}
+
+// An effect's measured impulse response, with the questions tests ask of it.
+struct Measured {
+  std::vector<float> h;
+  std::complex<double> at(double freqHz) const { return dftAt(h, freqHz); }
+  double dbAt(double freqHz) const { return gainDbAt(h, freqHz); }
+};
+
+inline Measured measure(const std::string& id, const Params& params = {}, int frames = 1 << 16) {
+  auto e = makeEffect(id, params);
+  return {e ? impulseResponse(*e, frames) : std::vector<float>(static_cast<size_t>(frames))};
+}
+
+// The filter the effect says it is (see fx/filter_effect.h).
+inline fx::FilterDescription described(const fx::Effect& e) {
+  const auto* f = dynamic_cast<const fx::FilterEffect*>(&e);
+  if (!f) {
+    std::fprintf(stderr, "  effect '%s' is not a FilterEffect\n", e.info().id.c_str());
+    ++g_failures;
+    return {};
+  }
+  return f->describe(kSr);
+}
+
+inline double describedDb(const fx::FilterDescription& d, double freqHz) {
+  return db(std::abs(fx::responseAt(d, 2.0 * kPi * freqHz / kSr)));
+}
+
+// A parameter's value at position t in [0, 1] along its slider, following
+// the spec's scale hint.
+inline float paramAt(const fx::ParamSpec& spec, double t) {
+  t = std::clamp(t, 0.0, 1.0);
+  if (spec.scale == "log" && spec.min > 0.0f) {
+    return static_cast<float>(spec.min * std::pow(static_cast<double>(spec.max) / spec.min, t));
+  }
+  return static_cast<float>(spec.min + (static_cast<double>(spec.max) - spec.min) * t);
 }
 
 }  // namespace ft

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Rumble cut",
+  "description": "Steep high-pass at 60 Hz (24 dB per octave). Removes handling thumps, body knocks and stage rumble below the guitar's lowest note (82 Hz, or 73 Hz in drop D) without thinning the low strings.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "butter_highpass", "params": {"freq_hz": 60, "order": 4}}
+  ]
+}
