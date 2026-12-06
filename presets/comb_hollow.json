@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "Hollow (comb)",
+  "description": "The guitar plus a copy of itself 2 ms late: every 500 Hz a frequency is boosted and halfway between one is cancelled. The hollow, phasey sound a late amp makes against the acoustic guitar, on purpose.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "gain", "params": {"gain_db": -5}},
+    {"effect": "comb_ff", "params": {"delay_ms": 2, "feedforward": 80}}
+  ]
+}

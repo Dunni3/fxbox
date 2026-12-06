@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Feedback notch",
+  "description": "A narrow notch for the one note that howls when the amp is loud. Set to 105 Hz, near where a guitar body usually resonates; move freq_hz until the howl stops. Narrow enough (about 13 Hz wide) to leave the notes either side.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "notch", "params": {"freq_hz": 105, "q": 8}}
+  ]
+}

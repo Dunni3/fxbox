@@ -23,6 +23,7 @@
 #include "fx/filter_design.h"
 #include "fx/filter_effect.h"
 #include "fx/preset.h"
+#include "fx/response.h"
 
 using namespace ft;
 
@@ -441,4 +442,88 @@ TEST(filters_treat_every_channel_the_same) {
     for (size_t i = 0; i < a.size(); ++i) same = same && a[i] == b[i] && silent[i] == 0.0f;
     CHECK(same);
   }
+}
+
+// --- fxrender --response -----------------------------------------------------------
+
+// For every preset that is made only of filters, the curve computed from the
+// coefficients and the curve measured through process() agree.
+TEST(response_described_and_measured_agree_for_filter_presets) {
+  const char* presets[] = {
+      R"({"format": 1, "name": "eq", "chain": [
+            {"effect": "butter_highpass", "params": {"freq_hz": 60, "order": 2}},
+            {"effect": "lowshelf", "params": {"freq_hz": 120, "gain_db": 2}},
+            {"effect": "peak", "params": {"freq_hz": 250, "q": 1.4, "gain_db": -3}},
+            {"effect": "peak", "params": {"freq_hz": 2200, "q": 1.5, "gain_db": -3}},
+            {"effect": "highshelf", "params": {"freq_hz": 8000, "gain_db": 3}}]})",
+      R"({"format": 1, "name": "comb", "chain": [
+            {"effect": "comb_fb", "params": {"delay_ms": 9.0909, "feedback": 85}}]})",
+      R"({"format": 1, "name": "mixed", "chain": [
+            {"effect": "svf", "params": {"freq_hz": 700, "q": 3, "low": 50, "band": 100, "high": -20}},
+            {"effect": "fir", "params": {"h0": 0.5, "h1": 0.3, "h5": -0.2}},
+            {"effect": "biquad", "params": {"b0": 0.5, "b1": 0.5}}]})",
+  };
+  for (const char* text : presets) {
+    fx::ResponseOptions o;
+    o.points = 64;
+    const auto r = fx::responseJson(fx::parsePresetString(text), o);
+    CHECK(r["described"].get<bool>());
+    CHECK(r["measured"]["complete"].get<bool>());
+    CHECK(r["freq_hz"].size() == 64);
+    CHECK_NEAR(r["freq_hz"][0].get<double>(), 20.0, 1e-9);
+    CHECK_NEAR(r["freq_hz"][63].get<double>(), 20000.0, 1e-6);
+    for (size_t i = 0; i < 64; ++i) {
+      const double described = r["gain_db"][i], measured = r["measured"]["gain_db"][i];
+      if (described > -80.0) CHECK_NEAR(measured, described, 0.01);
+    }
+    for (const auto& e : r["chain"]) CHECK(e["stable"].get<bool>());
+  }
+}
+
+TEST(response_lists_coefficients_and_writes_long_sections_sparsely) {
+  fx::ResponseOptions o;
+  o.points = 4;
+  o.measure = false;
+  const auto peak = fx::responseJson(
+      fx::parsePresetString(R"({"format": 1, "name": "p", "chain": [
+          {"effect": "peak", "params": {"freq_hz": 1000, "q": 2, "gain_db": 6}}]})"), o);
+  const fx::BiquadCoeffs c = fx::design::peak(48000.0, 1000.0, 2.0, 6.0);
+  const auto& section = peak["chain"][0]["sections"][0];
+  CHECK_NEAR(section["b"][0].get<double>(), c.b0, 1e-9);
+  CHECK_NEAR(section["b"][2].get<double>(), c.b2, 1e-9);
+  CHECK_NEAR(section["a"][1].get<double>(), c.a1, 1e-9);
+  CHECK(section["a"][0].get<double>() == 1.0);
+  CHECK(peak["chain"][0]["params"]["gain_db"].get<double>() == 6.0);
+  CHECK(!peak.contains("measured"));
+
+  const auto comb = fx::responseJson(
+      fx::parsePresetString(R"({"format": 1, "name": "c", "chain": [
+          {"effect": "comb_ff", "params": {"delay_ms": 10, "feedforward": 50}}]})"), o);
+  const auto& cs = comb["chain"][0]["sections"][0];
+  CHECK(cs["b_length"].get<int>() == 481);
+  CHECK(cs["b_sparse"].size() == 2);
+  CHECK(cs["b_sparse"][1][0].get<int>() == 480);
+  CHECK_NEAR(cs["b_sparse"][1][1].get<double>(), 0.5, 1e-9);
+}
+
+// A chain with an effect that is not a filter has no described curve, but is
+// still measured. An unstable raw biquad is reported as such.
+TEST(response_handles_non_filters_and_unstable_settings) {
+  fx::ResponseOptions o;
+  o.points = 8;
+  o.maxSeconds = 2.0;
+  const auto r = fx::responseJson(
+      fx::parsePresetString(R"({"format": 1, "name": "g", "chain": [
+          {"effect": "gain", "params": {"gain_db": -6}}, {"effect": "lowpass"}]})"), o);
+  CHECK(!r["described"].get<bool>());
+  CHECK(r["gain_db"].is_null());
+  CHECK(!r["chain"][0]["described"].get<bool>());
+  CHECK(r["chain"][1]["described"].get<bool>());
+  CHECK_NEAR(r["measured"]["gain_db"][0].get<double>(), -6.0, 0.01);
+
+  const auto u = fx::responseJson(
+      fx::parsePresetString(R"({"format": 1, "name": "u", "chain": [
+          {"effect": "biquad", "params": {"a1": -2, "a2": 1}}]})"), o);
+  CHECK(!u["chain"][0]["stable"].get<bool>());
+  CHECK(!u["measured"]["complete"].get<bool>());
 }

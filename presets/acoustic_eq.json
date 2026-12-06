@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "Acoustic EQ (4 band)",
+  "description": "A four-band parametric EQ as a starting point for a piezo pickup: rumble cut, a little weight at 120 Hz, less boxiness at 250 Hz, less piezo quack at 2.2 kHz, some air above 8 kHz. Trimmed 2 dB so the boosts don't clip.",
+  "buffer_size": 128,
+  "chain": [
+    {"effect": "gain", "params": {"gain_db": -2}},
+    {"effect": "butter_highpass", "params": {"freq_hz": 60, "order": 2}},
+    {"effect": "lowshelf", "params": {"freq_hz": 120, "q": 0.707, "gain_db": 2}},
+    {"effect": "peak", "params": {"freq_hz": 250, "q": 1.4, "gain_db": -3}},
+    {"effect": "peak", "params": {"freq_hz": 2200, "q": 1.5, "gain_db": -3}},
+    {"effect": "highshelf", "params": {"freq_hz": 8000, "q": 0.707, "gain_db": 3}}
+  ]
+}

@@ -52,6 +52,7 @@ add_library(fxcore STATIC
   engine/effects/svf.cpp
   engine/effects/comb.cpp
   engine/effects/fir.cpp
+  engine/src/response.cpp
 )
 target_include_directories(fxcore PUBLIC engine/include PRIVATE engine/effects)
 target_link_libraries(fxcore PUBLIC nlohmann_json::nlohmann_json)
