@@ -164,6 +164,8 @@ class SimSource(Source):
         self._wet: np.ndarray | None = None
         self._pending_preset: dict | None = None
         self._render_lock = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._worker_busy = False
         self._t0 = 0.0
         self._sent = 0
 
@@ -178,8 +180,25 @@ class SimSource(Source):
 
     def set_preset(self, preset: dict) -> None:
         self._pending_preset = preset
-        if self._dry is not None:
-            threading.Thread(target=self._render, args=(preset,), daemon=True, name="sim-render").start()
+        if self._dry is None:
+            return
+        # One render at a time, always of the newest preset: a slider sends a new
+        # one 30 times a second, and each render takes longer than that.
+        with self._worker_lock:
+            if self._worker_busy:
+                return
+            self._worker_busy = True
+        threading.Thread(target=self._render_latest, daemon=True, name="sim-render").start()
+
+    def _render_latest(self) -> None:
+        while True:
+            preset = self._pending_preset
+            if preset is not None:
+                self._render(preset)
+            with self._worker_lock:
+                if self._pending_preset is preset:
+                    self._worker_busy = False
+                    return
 
     def _render(self, preset: dict) -> None:
         """Run the dry loop through the real effect chain, offline, with fxrender."""

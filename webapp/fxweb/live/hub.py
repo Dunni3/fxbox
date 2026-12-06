@@ -69,6 +69,7 @@ class LiveHub:
         self._last_take: dict | None = None
         self._auto_stopped: dict | None = None
         self._preset: dict | None = None
+        self._analyzer: Analyzer | None = None  # the analysis thread's, for reset_response()
         self._state_file = store.root / ".live.json"  # remembers "paused" across restarts
         self._paused = self._load_paused()
         # Clip counting and the gain check run on every block read, page open or not.
@@ -230,6 +231,9 @@ class LiveHub:
         src = self._source
         if src is not None:
             src.set_preset(preset)
+        analyzer = self._analyzer
+        if analyzer is not None:
+            analyzer.reset_response()  # what it averaged so far is the old sound's response
 
     # ------------------------------------------------------------ analysis stream
 
@@ -275,6 +279,7 @@ class LiveHub:
                     analyzer = Analyzer(src.sample_rate, src.channel_names[: h.channels] or
                                         [f"ch{i + 1}" for i in range(h.channels)],
                                         fps=self.fps, mains_hz=self.mains_hz)
+                    self._analyzer = analyzer
                 try:
                     frame = analyzer.step(h)
                 except Exception as e:  # a bug in one panel shouldn't kill the stream

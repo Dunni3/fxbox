@@ -104,19 +104,51 @@ def validate_preset(j: Any, catalog: dict) -> dict:
         if "params" in slot:
             if not isinstance(slot["params"], dict):
                 raise PresetError(f"{where}: 'params' must be an object")
-            specs = {p["id"]: p for p in info["params"]}
-            for pid, value in slot["params"].items():
-                spec = specs.get(pid)
-                if spec is None:
-                    raise PresetError(f"{where}: effect '{slot['effect']}' has no param '{pid}'")
-                if not _is_number(value):
-                    raise PresetError(f"{where}.{pid} must be a number")
-                v = _as_float32(value)
-                if not (spec["min"] <= v <= spec["max"]):
-                    raise PresetError(
-                        f"{where}.{pid} = {value:g} is outside [{spec['min']:g}, {spec['max']:g}]"
-                    )
+            _check_params(where, info, slot["params"])
     return j
+
+
+def _check_params(where: str, info: dict, params: dict) -> None:
+    specs = {p["id"]: p for p in info["params"]}
+    for pid, value in params.items():
+        spec = specs.get(pid)
+        if spec is None:
+            raise PresetError(f"{where}: effect '{info['id']}' has no param '{pid}'")
+        if not _is_number(value):
+            raise PresetError(f"{where}.{pid} must be a number")
+        v = _as_float32(value)
+        if not (spec["min"] <= v <= spec["max"]):
+            raise PresetError(
+                f"{where}.{pid} = {value:g} is outside [{spec['min']:g}, {spec['max']:g}]"
+            )
+
+
+def validate_param_update(preset: dict, slot: Any, params: Any, catalog: dict) -> str:
+    """Check new values for one effect of a (valid) preset: what a slider sends.
+
+    Mirrors the engine's "set" command (Engine::setParams in engine/tools/fxengine.cpp),
+    which is as strict as a preset load. Returns the id of the effect in that slot.
+    """
+    if not _is_int(slot):
+        raise PresetError("'slot' must be an integer")
+    chain = preset["chain"]
+    if not 0 <= slot < len(chain):
+        raise PresetError(f"no slot {slot}: the chain has {len(chain)} effect(s)")
+    if not isinstance(params, dict) or not params:
+        raise PresetError("'params' must be a non-empty object")
+    effect = chain[slot]["effect"]
+    info = next(e for e in catalog["effects"] if e["id"] == effect)
+    _check_params(f"slot {slot}", info, params)
+    return effect
+
+
+def with_params(preset: dict, slot: int, params: dict) -> dict:
+    """A copy of the preset with new values in one slot. The original is not changed
+    (it may be referenced elsewhere, e.g. by a take's metadata)."""
+    out = dict(preset)
+    out["chain"] = [dict(s) for s in preset["chain"]]
+    out["chain"][slot]["params"] = {**out["chain"][slot].get("params", {}), **params}
+    return out
 
 
 def _fmt_number(v: float | int) -> str:

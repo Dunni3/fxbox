@@ -1,11 +1,8 @@
 """JackEngine against the real `fxengine` binary, run with its --null backend
-(no JACK, no sound card: it processes a 220 Hz tone on a timer)."""
+(no JACK, no sound card: it processes a 220 Hz tone on a timer). The `fxengine`
+and `jack` fixtures are in conftest.py."""
 
-import shutil
-import subprocess
-import tempfile
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -19,51 +16,6 @@ from fxweb.server import create_app
 QUIET = {"format": 1, "name": "Quiet", "buffer_size": 64,
          "chain": [{"effect": "gain", "params": {"gain_db": -6}}]}
 CLEAN = {"format": 1, "name": "Clean", "buffer_size": 128, "chain": []}
-
-
-class Fxengine:
-    """Starts and stops `fxengine --null` on a socket and tap of its own."""
-
-    def __init__(self, exe: Path, directory: Path):
-        self.exe = exe
-        self.socket = directory / "e.sock"
-        self.tap = directory / "tap"
-        self.proc: subprocess.Popen | None = None
-
-    def start(self) -> None:
-        self.proc = subprocess.Popen(
-            [str(self.exe), "--null", "--socket", str(self.socket), "--tap", str(self.tap)],
-            stdout=subprocess.DEVNULL)
-        for _ in range(200):
-            if self.socket.exists():
-                return
-            time.sleep(0.01)
-        raise RuntimeError("fxengine did not start")
-
-    def stop(self) -> None:
-        if self.proc is not None:
-            self.proc.terminate()
-            self.proc.wait(5)
-            self.proc = None
-
-
-@pytest.fixture
-def fxengine(fxrender):
-    exe = fxrender.parent / "fxengine"
-    if not exe.exists():
-        pytest.skip("fxengine not built")
-    # Not tmp_path: a Unix socket path must fit in ~100 characters.
-    directory = Path(tempfile.mkdtemp(prefix="fxe"))
-    runner = Fxengine(exe, directory)
-    runner.start()
-    yield runner
-    runner.stop()
-    shutil.rmtree(directory, ignore_errors=True)
-
-
-@pytest.fixture
-def jack(fxengine) -> JackEngine:
-    return JackEngine(fxengine.socket)
 
 
 def test_make_engine_passes_the_socket(tmp_path):

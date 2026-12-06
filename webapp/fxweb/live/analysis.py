@@ -54,6 +54,7 @@ ONSET_N = 1024
 XFER_N = 4096
 XFER_BINS = 96
 XFER_EVERY = 4  # frames
+XFER_SETTLE_S = 0.1  # after a setting changes: wait this long (plus one window) before measuring
 XFER_MAX_DELAY_MS = 20.0
 
 HARMONIC_PROFILE = [(round(12 * math.log2(k)) % 12, 0.6 ** (k - 1)) for k in range(1, 7)]
@@ -242,6 +243,14 @@ class Analyzer:
         self._sxy = None
         self._xmap = _log_bin_map(XFER_N, self.sr, XFER_BINS, 40.0, 16000.0)
         self._xfer: dict | None = None
+        self._xfer_n = 0  # frames averaged since the last reset
+        self._xfer_reset = False
+        self._xfer_hold: int | None = None  # sample position at which averaging resumes
+
+    def reset_response(self) -> None:
+        """The chain or one of its settings changed: what was averaged describes the old
+        sound. Start the response again. Safe to call from another thread (sets a flag)."""
+        self._xfer_reset = True
 
     def reset_position(self) -> None:
         """Call after a pause (nobody was watching) so we don't analyse a backlog."""
@@ -303,9 +312,22 @@ class Analyzer:
         out["onsets"] = onsets
         out["features"] = self._features(x0[-frame_len * 3:], spec_mag[0], spec_db[0], rms0_db, active, t)
         if self.nch >= 2:
-            self._update_xfer(win, active)
-            if self.seq % XFER_EVERY == 0 or self._xfer is None:
-                self._xfer = self._xfer_frame()
+            if self._xfer_reset:
+                # Start again, but only from windows that hold none of the old sound: one
+                # window's length, plus time for the change to reach the engine and the tap.
+                # Until then the last response stays up, marked as out of date.
+                self._xfer_reset = False
+                self._sxx = self._syy = self._sxy = None
+                self._xfer_n = 0
+                self._xfer_hold = pos + XFER_N + int(XFER_SETTLE_S * self.sr)
+                if self._xfer is not None:
+                    self._xfer = {**self._xfer, "settling": True}
+            if self._xfer_hold is None or pos >= self._xfer_hold:
+                self._xfer_hold = None
+                self._update_xfer(win, active)
+                stale = self._xfer is None or "settling" in self._xfer
+                if self._sxx is not None and (self.seq % XFER_EVERY == 0 or stale):
+                    self._xfer = self._xfer_frame()
             out["response"] = self._xfer
         return out
 
@@ -515,7 +537,10 @@ class Analyzer:
         x = win[0, -XFER_N:] * self._xwin
         y = win[1, -XFER_N:] * self._xwin
         X, Y = np.fft.rfft(x), np.fft.rfft(y)
-        a = 0.93
+        # A plain mean over the first frames, then a running average with a time constant
+        # of about half a second, so the first reading after a reset is not a noisy one.
+        self._xfer_n += 1
+        a = min(0.93, 1 - 1 / self._xfer_n)
         if self._sxx is None:
             self._sxx, self._syy, self._sxy = np.abs(X) ** 2, np.abs(Y) ** 2, np.conj(X) * Y
         else:

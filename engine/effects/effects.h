@@ -7,5 +7,6 @@ namespace fx {
 
 Registration gainRegistration();
 Registration delayRegistration();
+Registration biquadRegistration();
 
 }  // namespace fx
