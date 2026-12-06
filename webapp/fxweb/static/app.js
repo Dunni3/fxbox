@@ -389,14 +389,14 @@ async function deletePreset() {
 
 let currentView = null;
 function show(view) {
-  for (const v of ["list", "edit", "live", "takes", "latency"]) $(`#view-${v}`).hidden = view !== v;
+  for (const v of ["list", "edit", "tuner", "live", "takes", "latency"]) $(`#view-${v}`).hidden = view !== v;
   document.body.classList.toggle("editing", view === "edit");
-  document.body.classList.toggle("compact", view === "live" || view === "takes" || view === "latency");
+  document.body.classList.toggle("compact", ["tuner", "live", "takes", "latency"].includes(view));
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.classList.toggle("on", a.dataset.tab === view || (view === "edit" && a.dataset.tab === "list")));
   if (view !== currentView) window.scrollTo(0, 0);
   currentView = view;
-  // live.js listens: it opens the analysis stream only while the Live page is showing.
+  // live.js and tuner.js listen: each opens the analysis stream only while its page is showing.
   document.dispatchEvent(new CustomEvent("fx:view", { detail: view }));
 }
 
@@ -414,6 +414,8 @@ async function route() {
       const r = await api("GET", `/api/presets/${encodeURIComponent(id)}`);
       openEditor(id, r.preset);
       show("edit");
+    } else if (location.hash === "#/tuner") {
+      show("tuner");
     } else if (location.hash === "#/live") {
       show("live");
     } else if (location.hash === "#/takes") {
