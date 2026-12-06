@@ -114,6 +114,23 @@ function renderHealth(h) {
   $("#health-note").textContent = notes.join(" ");
 }
 
+// One line under the health tiles: the input-gain controls as written down on the Live
+// page, the last gain check, and a warning if the input has clipped since the count began.
+function renderGainLine(g) {
+  const p = $("#gain-line");
+  p.replaceChildren();
+  if (!g) return;
+  const set = g.notes.controls.filter((c) => c.role === "gain" && c.position).map((c) => `${c.label}: ${c.position}`);
+  const lc = g.notes.last_check;
+  const input = g.watch.channels.find((c) => c.name === "in") ?? g.watch.channels[0];
+  const parts = [];
+  if (input?.clips) parts.push(`Input clipped ${input.clips}× since ${new Date(g.watch.since * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`);
+  parts.push(set.length ? `Input gain as set: ${set.join(" · ")}.` : "Input gain: positions not written down yet.");
+  if (lc) parts.push(`Last check: peak ${lc.peak_db.toFixed(1).replace("-", "−")} dBFS (${lc.kind}), ${new Date(lc.at * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}.`);
+  p.classList.toggle("bad", !!input?.clips);
+  p.append(parts.join(" ") + " ", el("a", { href: "#/live", textContent: "Gain check ›" }));
+}
+
 function renderRecPill(rec) {
   const pill = $("#rec-pill");
   pill.hidden = !rec;
@@ -126,9 +143,10 @@ function renderRecPill(rec) {
 async function pollHealth() {
   if (document.visibilityState !== "visible") return;
   try {
-    const [h, e, live] = await Promise.all([api("GET", "/api/health"), api("GET", "/api/engine"),
-      api("GET", "/api/live").catch(() => null)]);
+    const [h, e, live, gain] = await Promise.all([api("GET", "/api/health"), api("GET", "/api/engine"),
+      api("GET", "/api/live").catch(() => null), api("GET", "/api/live/gain").catch(() => null)]);
     renderHealth(h);
+    renderGainLine(gain);
     renderRecPill(live?.recording);
     if (JSON.stringify(e.loaded) !== JSON.stringify(state.loaded)) {
       state.loaded = e.loaded;

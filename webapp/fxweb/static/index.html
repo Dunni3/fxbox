@@ -38,6 +38,7 @@
         <div class="tile" data-k="temp"><dt>CPU</dt><dd>—</dd></div>
       </dl>
       <p id="health-note" class="note"></p>
+      <p id="gain-line" class="note gain-line"></p>
     </section>
 
     <section id="view-list" class="view" hidden>
@@ -139,6 +140,38 @@
           <h2>Levels <small>dBFS: 0 is the loudest the converter can take</small></h2>
           <div id="meters" class="meters"></div>
           <p class="cap" id="headroom-cap">Aim for peaks around −12 to −6 dBFS when you play hard.</p>
+          <p class="cap clip-cap"><span id="clip-cap"></span>
+            <button type="button" id="clip-reset" class="linkish" hidden>Reset</button></p>
+
+          <div class="gain-check" id="gain-check">
+            <div class="gc-row">
+              <button type="button" id="gc-btn" class="btn small">Check my gain</button>
+              <span id="gc-hint" class="gc-hint">Listens for 15 s while you play as hard as you ever would.</span>
+            </div>
+            <div id="gc-progress" class="gc-progress" hidden>
+              <div class="gc-bar"><div id="gc-fill"></div></div>
+              <span id="gc-live"></span>
+            </div>
+            <div id="gc-result" class="gc-result" hidden>
+              <b id="gc-title"></b>
+              <p id="gc-text"></p>
+              <p id="gc-how"></p>
+              <p id="gc-out"></p>
+              <small id="gc-when"></small>
+            </div>
+          </div>
+
+          <details class="gain-notes" id="gain-notes">
+            <summary>Knob and slider positions <small>written down by hand: the box can't read them</small></summary>
+            <div id="gn-rows" class="gn-rows"></div>
+            <label class="gn-row gn-notes"><span>Notes</span>
+              <textarea id="gn-notes" rows="2" maxlength="2000" placeholder="e.g. guitar slider half → full is about +4 dB"></textarea></label>
+            <div class="gn-foot">
+              <button type="button" id="gn-save" class="btn small">Save positions</button>
+              <span id="gn-status" class="gc-hint"></span>
+            </div>
+            <p class="cap" id="gn-last"></p>
+          </details>
         </article>
 
         <article class="panel" data-panel="tuner">

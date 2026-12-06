@@ -10,6 +10,12 @@
     POST   /api/live/record/stop
     POST   /api/live/record/mark        drop a marker at the current time in the take
     POST   /api/live/record/retro       {"seconds": 30, "name"?, "notes"?}: save what you just played
+    GET    /api/live/gain               clip counts since the last reset, the running or last
+                                        gain check, and the written-down control positions
+    POST   /api/live/gain/check         {"seconds": 15}: listen while you play hard, then a verdict
+    POST   /api/live/gain/check/cancel
+    POST   /api/live/gain/reset         start counting clips again from now
+    PUT    /api/live/gain/notes         {"positions": {"pisound_gain": "at the stop"}, "notes"?}
     GET    /api/recordings
     GET    /api/recordings/{id}
     PATCH  /api/recordings/{id}         {"name"?, "notes"?}
@@ -29,6 +35,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
+from .gain import CHECK_DEFAULT_S, CHECK_MAX_S, CHECK_MIN_S
 from .hub import LiveError, LiveHub
 from .sources import available_sources
 
@@ -145,6 +152,42 @@ def add_live_routes(app: FastAPI, hub: LiveHub, body_json) -> None:
             return await asyncio.to_thread(hub.save_retro, float(seconds), name, notes)
         except LiveError as e:
             raise HTTPException(409, str(e)) from None
+
+    @app.get("/api/live/gain")
+    async def gain_status():
+        return hub.gain_status()
+
+    @app.post("/api/live/gain/check")
+    async def gain_check(request: Request):
+        body = await optional_body(request)
+        seconds = body.get("seconds", CHECK_DEFAULT_S)
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not CHECK_MIN_S <= seconds <= CHECK_MAX_S):
+            raise HTTPException(422, f"'seconds' must be a number from {CHECK_MIN_S:g} to {CHECK_MAX_S:g}")
+        conflict(hub.start_gain_check, float(seconds))
+        return hub.gain_status()
+
+    @app.post("/api/live/gain/check/cancel")
+    async def gain_check_cancel():
+        hub.watch.cancel_check()
+        return hub.gain_status()
+
+    @app.post("/api/live/gain/reset")
+    async def gain_reset():
+        hub.watch.reset()
+        return hub.gain_status()
+
+    @app.put("/api/live/gain/notes")
+    async def gain_notes(request: Request):
+        body = obj(await body_json(request))
+        positions = body.get("positions")
+        if positions is not None and not isinstance(positions, dict):
+            raise HTTPException(422, "'positions' must be an object of control id -> text")
+        try:
+            await asyncio.to_thread(hub.gain_notes.update, positions, body.get("notes"))
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return hub.gain_status()
 
     def meta_or_404(rid: str) -> dict:
         try:

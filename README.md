@@ -215,6 +215,18 @@ out ÷ in for an effect, mic ÷ pickup for the body-IR work. What each panel mea
 computed: [explainers/live-analysis.html](explainers/live-analysis.html) (also served at
 `/explainers/live-analysis.html`).
 
+The Levels panel is also the gain-staging tool. The Pisound's gain and volume knobs are analog,
+so software can't read them; the box listens instead:
+
+- Clips are counted on every block the box reads, whether or not a page is open, with the time
+  of the last one.
+- **Check my gain** listens for 15 s while you play your hardest and says whether the input is
+  clipping, too close, good (peaks between −12 and −6 dBFS) or low, and roughly how many dB to
+  turn it.
+- **Knob and slider positions** is a card where the positions are written down by hand
+  (`recordings/.gain.json`), kept next to the result of the last check. The input-gain lines and
+  the last check also show under the health tiles.
+
 - **Record / Stop** writes a take to `recordings/<id>.wav` (24-bit, every channel) with a JSON
   sidecar: name, notes, the preset that was loaded, peaks, clipped samples, markers (**Mark**),
   and any audio lost because the box fell behind. The header is patched every second, so a power

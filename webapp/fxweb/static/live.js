@@ -29,6 +29,10 @@
     rec: null,
     recAt: 0,             // performance.now() when rec status arrived (to interpolate the timer)
     meters: [],           // per channel {peak, rms, hold, holdAt, clipLatched}
+    watch: null,          // the box's always-on clip count and gain check (frame.watch)
+    checkWas: false,      // a gain check was running in the previous frame
+    checkShown: null,     // which check result is on screen
+    notesDirty: false,    // typing in the positions card: don't overwrite it
     spec: null,           // smoothed dB per channel (Float32Array)
     specPeak: null,
     onsetHist: [],        // [{t, db}]
@@ -197,6 +201,7 @@
   function ingest(f, dt) {
     // meters (ballistics: fast attack, slow fall, 1.5 s peak hold)
     const now = performance.now();
+    L.watch = f.watch || null;
     f.levels.forEach((lv, c) => {
       const m = L.meters[c];
       if (!m) return;
@@ -322,11 +327,108 @@
     });
     if (worst) {
       const name = L.channels[worst.c];
-      const clips = L.meters.reduce((a, m) => a + (m.clips || 0), 0);
       $("#headroom-cap").textContent = worst.v <= -100 ? "Silence." :
         `Loudest in the last 10 s: ${dbStr(worst.v)} dBFS on “${name}” (${worst.v >= -0.1 ? "no" : (-worst.v).toFixed(1) + " dB of"} headroom).` +
-        (clips ? ` Clipped ${clips}× since the page opened.` : " Aim for peaks around −12 to −6.");
+        " Aim for peaks around −12 to −6.";
     }
+    drawGain();
+  }
+
+  // ---------------------------------------------------------------- gain staging
+  // The box counts clips on every block it reads, page open or not, and runs the
+  // "play your hardest" check. The knobs themselves can't be read: their positions
+  // are typed into the card below the check.
+
+  const clockStr = (t, secs = false) => new Date(t * 1000).toLocaleTimeString([],
+    secs ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : { hour: "numeric", minute: "2-digit" });
+  const dayStr = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  const agoStr = (s) => s < 90 ? `${Math.max(0, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`;
+  const durStr = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+
+  function drawGain() {
+    const w = L.watch;
+    if (!w) return;
+    const clipped = w.channels.filter((c) => c.clips > 0);
+    $("#clip-cap").textContent = clipped.length
+      ? clipped.map((c) => `“${c.name}” clipped ${c.clips}×, last at ${clockStr(c.last_clip, true)} (${agoStr(w.now - c.last_clip)})`).join("; ") +
+        `. Counting since ${clockStr(w.since)}.`
+      : `No clipping since ${clockStr(w.since)} (${durStr(w.heard_s)} of listening).`;
+    $("#clip-cap").parentElement.classList.toggle("bad", clipped.length > 0);
+    $("#clip-reset").hidden = !clipped.length;
+
+    const chk = w.check;
+    $("#gc-progress").hidden = !chk;
+    $("#gc-btn").textContent = chk ? "Cancel" : "Check my gain";
+    $("#gc-hint").hidden = !!chk;
+    if (chk) {
+      $("#gc-fill").style.width = `${Math.min(100, 100 * (1 - chk.remaining_s / chk.seconds))}%`;
+      $("#gc-live").textContent = `Play your hardest… ${Math.ceil(chk.remaining_s)} s left · loudest so far ${dbStr(chk.peak_db)} dBFS` +
+        (chk.clips ? ` · clipped ${chk.clips}×` : "");
+      $("#gc-result").hidden = true;
+      L.checkShown = null;
+    } else {
+      renderCheckResult(w.last_check);
+      if (L.checkWas) loadGain();  // it just finished: the box saved it with the positions
+    }
+    L.checkWas = !!chk;
+  }
+
+  function renderCheckResult(r) {
+    const box = $("#gc-result");
+    if (!r) { box.hidden = true; return; }
+    if (L.checkShown === r.at && !box.hidden) return;
+    L.checkShown = r.at;
+    box.hidden = false;
+    box.className = `gc-result ${r.kind}`;
+    $("#gc-title").textContent = r.title;
+    $("#gc-text").textContent = r.text;
+    $("#gc-how").textContent = r.how || "";
+    $("#gc-out").textContent = r.output_note || "";
+    const others = r.channels.filter((c) => c.name !== r.channel).map((c) => `“${c.name}” peaked at ${dbStr(c.peak_db)}`);
+    $("#gc-when").textContent = `Checked at ${clockStr(r.at)} for ${Math.round(r.seconds)} s on “${r.channel}”` +
+      (others.length ? `; ${others.join(", ")}.` : ".");
+  }
+
+  async function toggleGainCheck() {
+    const running = !!L.watch?.check;
+    await api("POST", running ? "/api/live/gain/check/cancel" : "/api/live/gain/check", running ? undefined : { seconds: 15 });
+    if (!running) toast("Listening for 15 s: play as hard as you ever would");
+  }
+
+  function renderNotes(n) {
+    if (L.notesDirty) return;
+    const hint = { gain: "sets the input level", volume: "loudness only" };
+    $("#gn-rows").replaceChildren(...n.controls.map((c) => {
+      const label = el("span", { textContent: c.label });
+      label.append(el("i", { textContent: hint[c.role] || "" }));
+      const input = el("input", { type: "text", maxLength: 200, value: c.position, placeholder: "where it is, in words" });
+      input.dataset.id = c.id;
+      return el("label", { className: "gn-row" }, label, input);
+    }));
+    $("#gn-notes").value = n.notes;
+    const lc = n.last_check;
+    $("#gn-last").textContent = lc
+      ? `Last check: ${dayStr(lc.at)}, ${clockStr(lc.at)} · peak ${dbStr(lc.peak_db)} dBFS · ${lc.title}` + (lc.preset ? ` · on “${lc.preset}”` : "")
+      : "No gain check saved yet. Run one above and it is kept here with these positions.";
+    $("#gn-status").textContent = n.updated ? `Positions saved ${dayStr(n.updated)}, ${clockStr(n.updated)}` : "";
+  }
+
+  async function loadGain() {
+    try {
+      const g = await api("GET", "/api/live/gain");
+      renderNotes(g.notes);
+      renderGainLine(g);  // app.js: the one-line summary under the health tiles
+    } catch { /* the Live page is off on this box */ }
+  }
+
+  async function saveNotes() {
+    const positions = {};
+    document.querySelectorAll("#gn-rows input").forEach((i) => { positions[i.dataset.id] = i.value; });
+    const g = await api("PUT", "/api/live/gain/notes", { positions, notes: $("#gn-notes").value });
+    L.notesDirty = false;
+    renderNotes(g.notes);
+    renderGainLine(g);
+    toast("Positions saved");
   }
 
   function drawTuner(f) {
@@ -805,6 +907,7 @@
     if (view === "live") {
       loadSources().catch((e) => toast(e.message, true));
       loadStatus();
+      loadGain();
       requestAnimationFrame(draw);
     }
     if (view === "takes") renderTakes().catch((e) => toast(e.message, true));
@@ -839,6 +942,14 @@
       toast(`Saved the last ${fmtTime(m.duration_s, false)} as “${m.name}”`);
       loadStatus();
     }));
+    $("#gc-btn").addEventListener("click", (e) => busy(e.currentTarget, toggleGainCheck));
+    $("#clip-reset").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      await api("POST", "/api/live/gain/reset");
+      L.meters.forEach((m) => { m.clipLatched = false; });
+      toast("Clip count reset");
+    }));
+    $("#gain-notes").addEventListener("input", () => { L.notesDirty = true; $("#gn-status").textContent = "Not saved yet"; });
+    $("#gn-save").addEventListener("click", (e) => busy(e.currentTarget, saveNotes));
     $("#live-source").addEventListener("change", (e) => busy(e.currentTarget, switchSource));
     $("#freeze-btn").addEventListener("click", (e) => {
       L.frozen = !L.frozen;

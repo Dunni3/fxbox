@@ -2,7 +2,7 @@
 recording and the stream subscribers. Two threads, both inside the (niced)
 web server process, never in the audio engine:
 
-    source thread    source.read() -> history, recorder
+    source thread    source.read() -> history, recorder, level watch (clips, gain check)
     analysis thread  every 1/fps s, only while someone's watching -> JSON frame
                      -> each subscriber's asyncio queue (latest frame wins)
 """
@@ -20,6 +20,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .analysis import Analyzer
+from .gain import GainNotes, LevelWatch
 from .history import History
 from .recordings import Recorder, RecordingStore, save_block
 from .sources import Source, SourceError, make_source
@@ -70,6 +71,9 @@ class LiveHub:
         self._preset: dict | None = None
         self._state_file = store.root / ".live.json"  # remembers "paused" across restarts
         self._paused = self._load_paused()
+        # Clip counting and the gain check run on every block read, page open or not.
+        self.gain_notes = GainNotes(store.root / ".gain.json")
+        self.watch = LevelWatch(on_check_done=self._check_done)
 
         self._subs: set[_Subscriber] = set()
         self._subs_lock = threading.Lock()
@@ -135,6 +139,7 @@ class LiveHub:
                 raise LiveError("stop the recording before pausing")
             self._paused = True
             self._save_paused()
+            self.watch.cancel_check()
             self._stop_reader_thread()
             self._history = None  # "save last N s" must not splice old audio onto new
             self._gen += 1
@@ -191,6 +196,7 @@ class LiveHub:
                     self._history = h
                     self._gen += 1
             h.write(block)
+            self.watch.feed(block, src.channel_names, src.sample_rate)
             rec = self._rec
             if rec is not None:
                 rec.feed(block)
@@ -198,6 +204,25 @@ class LiveHub:
                     self._rec = None
                     threading.Thread(target=self._finish_take, args=(rec, True), daemon=True).start()
         src.close()
+
+    def _check_done(self, result: dict) -> None:  # reader thread, after a gain check's last block
+        info = self.preset_info()
+        self.gain_notes.record_check(result, info.get("name") if info else None)
+
+    def start_gain_check(self, seconds: float) -> dict[str, Any]:
+        with self._lock:
+            if self._paused:
+                raise LiveError("live input is paused; resume it to check the gain")
+            if self._history is None or self._source is None or self._state != "live":
+                raise LiveError("no live signal to check")
+            try:
+                return self.watch.start_check(seconds)
+            except RuntimeError as e:
+                raise LiveError(str(e)) from None
+
+    def gain_status(self) -> dict[str, Any]:
+        return {"watch": self.watch.snapshot(), "notes": self.gain_notes.get(),
+                "listening": self._state == "live" and not self._paused}
 
     def set_preset(self, preset: dict) -> None:
         """The engine loaded a preset (the simulation re-renders its "out" channel)."""
@@ -256,6 +281,8 @@ class LiveHub:
                     frame = {"seq": -1, "error": f"analysis failed: {type(e).__name__}: {e}"}
             frame["source"] = self.source_status()
             frame["rec"] = self.recording_status()
+            if not self._paused:
+                frame["watch"] = self.watch.snapshot()
             try:
                 text = json.dumps(frame, separators=(",", ":"), allow_nan=False, default=_json_default)
             except (TypeError, ValueError) as e:
