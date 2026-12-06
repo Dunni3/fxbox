@@ -59,8 +59,31 @@ What it installs:
 - **`fxbox-net-fallback.service`**, enabled for boot; niced, idle I/O, and boot doesn't wait on it.
 - **`/etc/default/fxbox-net`**: `BOOT_WAIT`, `HOME_WAIT`, and `HOME_CONNECTIONS` (which
   profiles count as home; empty = every client Wi-Fi profile). Kept if it already exists.
+- **`/usr/local/bin/fxbox-mdns`** and **`fxbox-mdns.service`**, enabled for boot: keeps the
+  `fxbox.local` name (next section).
 
 The home Wi-Fi profile (`netplan-wlan0-…`, created by cloud-init) is left alone.
+
+## If `fxbox.local` stops resolving
+
+The name `fxbox.local` is announced by avahi (the Pi's mDNS service). At boot avahi sometimes
+decides the name `fxbox` is already taken on the network, logs `Host name conflict, retrying with
+fxbox-2`, and announces `fxbox-2.local` instead. The web app is running, but `fxbox.local` points
+nowhere. avahi never goes back by itself. This happened on 2026-12-06 after a quick unplug and
+replug; the cause isn't pinned down (the conflict came 0.2 s after Wi-Fi's IPv6 address came up).
+
+`fxbox-mdns.service` checks every 20 s and restarts avahi when the announced name isn't the
+hostname. The restart doesn't touch audio or the network connection. If the name goes wrong again
+straight after a restart, it waits twice as long each time, up to 10 minutes, so a second device
+really called `fxbox` can't make it restart avahi in a tight loop.
+
+```
+fxbox-mdns status                 # wanted and announced name (no sudo needed)
+sudo fxbox-mdns fix               # check once and restart avahi if the name is wrong
+journalctl -u fxbox-mdns          # every restart it made
+```
+
+Until it has fixed the name (up to ~25 s after the conflict), `http://fxbox-2.local:8080` works.
 
 ## Test it
 

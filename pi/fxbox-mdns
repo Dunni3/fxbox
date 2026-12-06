@@ -1,0 +1,122 @@
+#!/bin/bash
+# fxbox-mdns: keep the Pi answering to <hostname>.local (fxbox.local).
+#
+#   fxbox-mdns status   show the name avahi announces and the name it should (no root needed)
+#   fxbox-mdns fix      if the name is wrong, restart avahi-daemon once
+#   fxbox-mdns watch    check every CHECK_EVERY seconds and fix; run by fxbox-mdns.service
+#
+# Why: avahi (the mDNS service that announces fxbox.local) sometimes decides at
+# boot that the name "fxbox" is already taken on the network and renames itself
+# to fxbox-2, so http://fxbox.local:8080 stops resolving. Seen on 2026-12-06
+# after a quick unplug/replug: "Host name conflict, retrying with fxbox-2",
+# 0.2 s after wlan0's IPv6 address came up. Restarting avahi made it take
+# "fxbox" again. avahi never goes back to the old name by itself.
+#
+# Installed to /usr/local/bin by setup-hotspot.sh. Logs:
+#   journalctl -t fxbox-mdns -u fxbox-mdns
+#
+# This only reads avahi's state and restarts avahi-daemon; it never touches the
+# audio engine or the network connection.
+
+set -u
+
+CHECK_EVERY=20   # seconds between checks while the name is right
+MAX_WAIT=600     # longest wait between restarts when the name keeps going wrong
+
+AVAHI=(busctl --system --auto-start=no call org.freedesktop.Avahi / org.freedesktop.Avahi.Server)
+
+log() {
+    echo "fxbox-mdns: $*"
+    # Under systemd stdout already goes to the journal; from a terminal, log too.
+    if [ -t 1 ]; then logger -t fxbox-mdns -- "$*" 2>/dev/null || true; fi
+}
+die() { log "error: $*"; exit 1; }
+
+# The name avahi should announce: the system hostname (avahi's default).
+wanted() { hostname; }
+
+# The name avahi announces now; empty if avahi isn't running.
+# busctl prints:  s "fxbox"
+announced() { "${AVAHI[@]}" GetHostName 2>/dev/null | sed -n 's/^s "\(.*\)"$/\1/p'; }
+
+# avahi's server state; 2 = running (name registered), 1 = still registering.
+state() { "${AVAHI[@]}" GetState 2>/dev/null | sed -n 's/^i \([0-9]*\)$/\1/p'; }
+
+# Restart avahi and wait for it to settle. Returns 0 if it took the wanted name.
+restart_avahi() {
+    local i
+    systemctl restart avahi-daemon || return 1
+    for i in $(seq 1 15); do
+        sleep 1
+        [ "$(state)" = 2 ] && break
+    done
+    # A conflict shows up within a second or two of registering; let it.
+    sleep 3
+    [ "$(announced)" = "$(wanted)" ]
+}
+
+cmd_status() {
+    local have want
+    have=$(announced); want=$(wanted)
+    echo "wanted:    $want.local"
+    if [ -z "$have" ]; then
+        echo "announced: (avahi-daemon is not running)"
+        return 1
+    fi
+    echo "announced: $have.local"
+    [ "$have" = "$want" ]
+}
+
+cmd_fix() {
+    local have want
+    [ "$(id -u)" -eq 0 ] || die "'fix' restarts avahi-daemon; run it with sudo"
+    have=$(announced); want=$(wanted)
+    [ -n "$have" ] || die "avahi-daemon is not running"
+    if [ "$have" = "$want" ]; then
+        log "already $want.local; nothing to do"
+        return 0
+    fi
+    log "avahi announces $have.local instead of $want.local; restarting avahi-daemon"
+    if restart_avahi; then
+        log "back to $want.local"
+    else
+        log "still $(announced).local after the restart"
+        return 1
+    fi
+}
+
+cmd_watch() {
+    local have want wait=$CHECK_EVERY
+    [ "$(id -u)" -eq 0 ] || die "'watch' restarts avahi-daemon; run it with sudo"
+    log "watching: avahi should announce $(wanted).local (check every ${CHECK_EVERY}s)"
+    while :; do
+        sleep "$wait"
+        have=$(announced); want=$(wanted)
+        # avahi stopped (on purpose, or restarting): not ours to start.
+        [ -n "$have" ] || continue
+        if [ "$have" = "$want" ]; then
+            wait=$CHECK_EVERY
+            continue
+        fi
+        log "avahi announces $have.local instead of $want.local; restarting avahi-daemon"
+        if restart_avahi; then
+            log "back to $want.local"
+        else
+            log "still $(announced).local after the restart"
+        fi
+        # Wait longer after every restart, until a check finds the name right
+        # by itself. If another device really is called $want, this settles at
+        # one restart every MAX_WAIT seconds instead of one every CHECK_EVERY.
+        wait=$((wait * 2))
+        [ "$wait" -le "$MAX_WAIT" ] || wait=$MAX_WAIT
+        log "next check in ${wait}s"
+    done
+}
+
+case ${1:-status} in
+    status) cmd_status ;;
+    fix) cmd_fix ;;
+    watch) cmd_watch ;;
+    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) echo "usage: fxbox-mdns [status|fix|watch]" >&2; exit 2 ;;
+esac

@@ -14,6 +14,8 @@
 #   /usr/local/bin/fxbox-net                 the switch: status|home|hotspot|auto|trial
 #   /etc/systemd/system/fxbox-net-fallback.service   at boot: home Wi-Fi, else hotspot
 #   /etc/default/fxbox-net                   settings (kept if it already exists)
+#   /usr/local/bin/fxbox-mdns                keeps the fxbox.local name: status|fix|watch
+#   /etc/systemd/system/fxbox-mdns.service   restarts avahi if it renames itself fxbox-2
 #
 # It does not change the current network or the home Wi-Fi profile, so it is
 # safe to run over SSH.
@@ -27,6 +29,8 @@ KEYFILE=/etc/NetworkManager/system-connections/$CON.nmconnection
 BIN=/usr/local/bin/fxbox-net
 UNIT=/etc/systemd/system/fxbox-net-fallback.service
 DEFAULTS=/etc/default/fxbox-net
+MDNS_BIN=/usr/local/bin/fxbox-mdns
+MDNS_UNIT=/etc/systemd/system/fxbox-mdns.service
 
 new_password=0
 password_file=""
@@ -36,7 +40,7 @@ while [ $# -gt 0 ]; do
         --new-password) new_password=1 ;;
         --password-file) password_file=${2:?--password-file needs a path}; shift ;;
         --uninstall) uninstall=1 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -54,15 +58,15 @@ if [ "$uninstall" = 1 ]; then
         say "hotspot is active; rejoining home Wi-Fi first"
         "$BIN" home || true
     fi
-    systemctl disable --now fxbox-net-fallback.service 2>/dev/null || true
-    rm -f "$UNIT" "$BIN" "$KEYFILE"
+    systemctl disable --now fxbox-net-fallback.service fxbox-mdns.service 2>/dev/null || true
+    rm -f "$UNIT" "$BIN" "$KEYFILE" "$MDNS_UNIT" "$MDNS_BIN"
     systemctl daemon-reload
     nmcli con reload
     say "removed (left $DEFAULTS in place)"
     exit 0
 fi
 
-for f in fxbox-net fxbox-net-fallback.service fxbox-net.default; do
+for f in fxbox-net fxbox-net-fallback.service fxbox-net.default fxbox-mdns fxbox-mdns.service; do
     [ -f "$HERE/$f" ] || die "missing $HERE/$f (copy the whole pi/ directory)"
 done
 
@@ -175,6 +179,15 @@ systemctl daemon-reload
 # Enable only: starting it now would just confirm we're on home Wi-Fi.
 systemctl enable fxbox-net-fallback.service
 
+# --- fxbox.local name watch ----------------------------------------------
+say "installing $MDNS_BIN, $MDNS_UNIT"
+install -m 755 "$HERE/fxbox-mdns" "$MDNS_BIN"
+install -m 644 "$HERE/fxbox-mdns.service" "$MDNS_UNIT"
+systemctl daemon-reload
+# Safe to start now: it only restarts avahi, and only if the name is wrong.
+systemctl enable fxbox-mdns.service
+systemctl restart fxbox-mdns.service
+
 boot_wait=$(. "$DEFAULTS"; echo "${BOOT_WAIT:-40}")
 say "done. Current network:"
 "$BIN" status
@@ -185,4 +198,5 @@ Next boot: home Wi-Fi if it's there within ${boot_wait}s, otherwise hotspot '$SS
   sudo fxbox-net hotspot    force the hotspot (cuts SSH over home Wi-Fi)
   sudo fxbox-net home       back to home Wi-Fi (falls back to the hotspot if it fails)
   sudo fxbox-net trial 300  self-test: fallback, hold 5 min, return home
+  fxbox-mdns status         is the Pi still fxbox.local (fixed automatically if not)
 EOF
